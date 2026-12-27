@@ -1,0 +1,49 @@
+package app.flickvpn
+
+import android.app.Activity
+import android.content.Context
+import android.os.Bundle
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import java.io.File
+import java.net.Socket
+import kotlin.concurrent.thread
+
+/** Runs the Firefox VPN core: a local proxy on 10810 and its control panel on 10820. */
+object FirefoxCore {
+    private var process: Process? = null
+
+    @Synchronized fun start(context: Context) {
+        if (process?.isAlive != true) {
+            val bin = File(context.applicationInfo.nativeLibraryDir, "libfirefox.so")
+            require(bin.exists()) { "Firefox VPN is not included in this build (arm64 only)." }
+            val dir = File(context.filesDir, "firefox").apply { mkdirs() }
+            // Its standard input stays open: the core stops when it closes.
+            process = ProcessBuilder(bin.path, "-app", "-data-dir", dir.path)
+                .redirectErrorStream(true).redirectOutput(File(dir, "core.out"))
+                .apply { environment()["HOME"] = dir.path }.start()
+        }
+        repeat(60) {
+            if (runCatching { Socket("127.0.0.1", 10820).close() }.isSuccess) return
+            Thread.sleep(250)
+        }
+        error("Firefox VPN core did not start.")
+    }
+}
+
+class PanelActivity : Activity() {
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        val web = WebView(this).apply {
+            settings.javaScriptEnabled = true; settings.domStorageEnabled = true
+            webViewClient = WebViewClient(); fitsSystemWindows = true
+        }
+        setContentView(web)
+        thread {
+            runCatching { FirefoxCore.start(this) }
+                .onSuccess { runOnUiThread { web.loadUrl("http://127.0.0.1:10820/app/") } }
+                .onFailure { e -> runOnUiThread { Toast.makeText(this, e.message, Toast.LENGTH_LONG).show(); finish() } }
+        }
+    }
+}

@@ -81,7 +81,11 @@ class MainActivity : Activity() {
         get() = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("warp", false)
         set(v) { getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("warp", v).apply() }
 
-    private fun startWarp() = startForegroundService(Intent(this@MainActivity, TunnelService::class.java).putExtra("warp", true))
+    private var fox: Boolean
+        get() = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("fox", false)
+        set(v) { getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("fox", v).apply() }
+    private val local get() = warp || fox
+    private fun startWarp() = startForegroundService(Intent(this@MainActivity, TunnelService::class.java).putExtra(if (fox) "fox" else "warp", true))
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun rounded(color: Int, radius: Int = 20) =
@@ -228,18 +232,20 @@ class MainActivity : Activity() {
 
         root.addView(LinearLayout(this).apply {
             background = rounded(surface, 24); setPadding(dp(4), dp(4), dp(4), dp(4))
-            for ((name, isWarp) in listOf("Windscribe" to false, "WARP" to true))
-                addView(label(name, 14f, if (warp == isWarp) bg else muted, true).apply {
+            val current = if (fox) 2 else if (warp) 1 else 0
+            listOf("Windscribe", "WARP", "Firefox").forEachIndexed { i, name ->
+                addView(label(name, 14f, if (current == i) bg else muted, true).apply {
                     gravity = Gravity.CENTER; minHeight = dp(40); isFocusable = true
-                    if (warp == isWarp) background = rounded(ink, 20)
+                    if (current == i) background = rounded(ink, 20)
                     setOnClickListener {
-                        if (warp != isWarp) {
-                            stopTunnel(); warp = isWarp
+                        if (current != i) {
+                            stopTunnel(); warp = i == 1; fox = i == 2
                             showServers()
-                            if (!isWarp && servers.isEmpty() && store.session != null) load()
+                            if (i == 0 && servers.isEmpty() && store.session != null) load()
                         }
                     }
                 }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
         }, params(4))
         val center = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
         statusText = label("", 34f, bold = true).apply { gravity = Gravity.CENTER }.also { center.addView(it) }
@@ -250,7 +256,7 @@ class MainActivity : Activity() {
             setOnClickListener {
             if (TunnelService.status == "Connected" || TunnelService.status == "Connecting…")
                 startService(Intent(this@MainActivity, TunnelService::class.java))
-            else if (warp) {
+            else if (local) {
                 val ask = VpnService.prepare(this@MainActivity)
                 if (ask != null) startActivityForResult(ask, 1) else startWarp()
             } else if (store.session == null) showLogin() else (pending ?: fastest() ?: servers.firstOrNull())?.let { select(it) }
@@ -270,7 +276,18 @@ class MainActivity : Activity() {
         }.also { root.addView(it, params(4)) }
         root.addView(pill, params(12))
         showUsage()
-        if (warp) for (v in listOfNotNull(pill, usageText, usageBar)) v.visibility = View.GONE
+        // Order: connect button, server, status.
+        center.removeAllViews()
+        center.addView(power, LinearLayout.LayoutParams(dp(148), dp(148)))
+        root.removeView(pill)
+        center.addView(pill, params(28))
+        center.addView(statusText, params(24))
+        center.addView(statusSub, params(4))
+        if (local) for (v in listOfNotNull(pill, usageText, usageBar)) v.visibility = View.GONE
+        if (fox) center.addView(label(tr("Firefox account and servers"), 15f, ink, true).apply {
+            gravity = Gravity.CENTER; background = rounded(surface, 24); setPadding(dp(16), dp(16), dp(16), dp(16))
+            setOnClickListener { startActivity(Intent(this@MainActivity, PanelActivity::class.java)) }
+        }, 1, params(28))
         renderStatus(TunnelService.status)
     }
 
@@ -301,8 +318,8 @@ class MainActivity : Activity() {
                 }.show()
             }
         }
-        fun text(name: String, key: String) = item(name, ui.getString(key, "")!!.ifEmpty { tr("Auto") }) {
-            val input = EditText(this).apply { setText(ui.getString(key, "")); setSingleLine() }
+        fun text(name: String, key: String, def: String) = item(name, ui.getString(key, def)!!.ifEmpty { tr("Auto") }) {
+            val input = EditText(this).apply { setText(ui.getString(key, def)); setSingleLine() }
             AlertDialog.Builder(this).setTitle(name).setView(input)
                 .setPositiveButton("OK") { _, _ -> ui.edit().putString(key, input.text.toString().trim()).apply(); showSettings() }.show()
         }
@@ -310,12 +327,18 @@ class MainActivity : Activity() {
         item(tr("Accounts"), store.active ?: tr("Sign in")) { if (store.session == null) showLogin() else chooseAccount() }
         if (store.session != null) item(tr("Sign out"), "") { signOut() }
         section("WARP")
-        choice(tr("Protocol"), "warp_transport", listOf("", "h3"), listOf("HTTP/2", "HTTP/3"))
-        choice(tr("Obfuscation (HTTP/3)"), "warp_noize", listOf("", "off", "light", "balanced", "gfw", "aggressive"),
+        text("SNI", "warp_sni", "openai.com")
+        choice(tr("Suggested names"), "warp_sni", listOf("openai.com", "android.chat.openai.com", "chatgpt.com", "grok.com", "nodejs.org", "hubspot.com"),
+            listOf("openai.com", "android.chat.openai.com", "chatgpt.com", "grok.com", "nodejs.org", "hubspot.com"))
+        text("Endpoint", "warp_peer", "162.159.198.2:443")
+        choice("Transport", "warp_transport", listOf("", "h3"), listOf("HTTP/2", "HTTP/3"))
+        choice("Obfuscation profile (HTTP/3)", "warp_noize", listOf("", "off", "light", "balanced", "gfw", "aggressive"),
             listOf("Firewall", "Off", "Light", "Balanced", "GFW", "Aggressive"))
-        choice(tr("Scan"), "warp_scan", listOf("", "balanced", "thorough", "verified", "ironclad"),
+        choice("Scan mode", "warp_scan", listOf("", "balanced", "thorough", "verified", "ironclad"),
             listOf("Turbo", "Balanced", "Thorough", "Verified", "Ironclad"))
-        text("SNI", "warp_sni"); text("Endpoint", "warp_peer"); text("MTU", "warp_mtu")
+        choice("TLS fingerprint", "warp_fp", listOf("", "chrome", "firefox"), listOf("Default", "Chrome", "Firefox"))
+        choice("IP", "warp_ip", listOf("", "v4", "v6"), listOf(tr("Auto"), "IPv4", "IPv6"))
+        text("MTU", "warp_mtu", "1280")
         section(tr("App"))
         item(tr("Split tunneling"), "") { chooseMode() }
         choice(tr("Language"), "lang", listOf("", "en", "fa", "tr", "ru"), listOf(tr("Auto"), "English", "فارسی", "Türkçe", "Русский"))
@@ -397,6 +420,7 @@ class MainActivity : Activity() {
         val dc = pending ?: fastest() ?: servers.firstOrNull()
         statusSub?.text = if (on || busy) dc?.let { "${city(it)}, ${it.country}" } ?: ""
             else tr("Pick a server and connect through Windscribe.")
+        if (fox) statusSub?.text = "Firefox VPN"
         if (warp) statusSub?.text = if (busy) tr("Finding a gateway. This can take a minute.") else tr("Cloudflare WARP, no account needed.")
         power?.apply {
             contentDescription = if (on || busy) "Disconnect" else "Connect"
@@ -421,7 +445,7 @@ class MainActivity : Activity() {
         usageText?.text = if (limit > 0) "${gb(used)} of ${gb(limit)} used · ${gb((limit - used).coerceAtLeast(0))} left"
             else "${gb(used)} used · unlimited"
         usageBar?.visibility = if (limit > 0) View.VISIBLE else View.GONE
-        if (warp) usageBar?.visibility = View.GONE
+        if (local) usageBar?.visibility = View.GONE
         if (limit > 0) usageBar?.progress = (used * 1000 / limit).toInt().coerceIn(0, 1000)
     }
 
@@ -454,7 +478,7 @@ class MainActivity : Activity() {
         if (ask != null) startActivityForResult(ask, 1) else connect()
     }
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
-        if (request == 1 && result == RESULT_OK) { if (warp) startWarp() else connect() }
+        if (request == 1 && result == RESULT_OK) { if (local) startWarp() else connect() }
     }
     private fun connect() {
         val dc = pending ?: return

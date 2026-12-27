@@ -42,6 +42,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
 
+      - uses: actions/setup-go@v5
+        with: { go-version-file: firefox-core/go.mod, cache-dependency-path: firefox-core/go.sum }
+      - name: Firefox VPN core
+        continue-on-error: true
+        run: |
+          mkdir -p app/src/main/jniLibs/arm64-v8a
+          cd firefox-core
+          GOWORK=off GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" \
+            -o ../app/src/main/jniLibs/arm64-v8a/libfirefox.so ./cmd/arman-vpn-core
       - name: WARP engine
         run: |
           set -euo pipefail

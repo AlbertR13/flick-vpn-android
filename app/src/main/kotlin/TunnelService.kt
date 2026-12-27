@@ -23,7 +23,8 @@ class TunnelService : VpnService(), PlatformInterface, CommandServerHandler {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val hosts = intent?.getStringArrayExtra("hosts")
-        val warp = intent?.getBooleanExtra("warp", false) == true
+        val fox = intent?.getBooleanExtra("fox", false) == true
+        val warp = fox || intent?.getBooleanExtra("warp", false) == true // no Windscribe credentials
         if (hosts == null && !warp) { Warp.stop(); worker.execute { shutdown() }; return START_NOT_STICKY }
         val creds = if (warp) null else ProxyCreds(intent!!.getStringExtra("user")!!, intent.getStringExtra("pass")!!)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -39,8 +40,9 @@ class TunnelService : VpnService(), PlatformInterface, CommandServerHandler {
                     })
                     server = Libbox.newCommandServer(this, this).also { it.start() }
                 }
-                if (warp) Warp.start(this) { worker.execute { shutdown() } } else Warp.stop()
-                val config = if (warp) buildWarpConfig(Warp.PORT) else buildConfig(hosts!!.toList(), creds!!)
+                if (fox) FirefoxCore.start(this)
+                if (warp && !fox) Warp.start(this) { worker.execute { shutdown() } } else Warp.stop()
+                val config = if (warp) buildWarpConfig(if (fox) 10810 else Warp.PORT) else buildConfig(hosts!!.toList(), creds!!)
                 server!!.startOrReloadService(config.toString(), OverrideOptions())
                 report("Connected")
             } catch (e: Exception) { shutdown(); report("Failed: ${e.message}") }

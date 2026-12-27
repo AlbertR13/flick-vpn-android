@@ -37,20 +37,13 @@ class Wheel(context: Context, private val surface: Int, private val tick: Int, p
         val mid = height / 2f
         paint.color = surface
         canvas.drawRoundRect(44 * d, mid - ROW * d / 2, width.toFloat(), mid + ROW * d / 2, 20 * d, 20 * d, paint)
-        paint.color = tick; paint.strokeWidth = 1.5f * d
-        for (i in -7..7) {
-            if (i == 0) continue
-            val a = i * .13f
-            val x = 24 * d + (1 - cos(a)) * 90 * d
-            canvas.drawLine(x, mid + i * 32 * d, x + 9 * d * cos(a), mid + i * 32 * d + 9 * d * sin(a), paint)
-        }
         paint.color = ink
         canvas.drawPath(Path().apply { moveTo(2 * d, mid - 7 * d); lineTo(14 * d, mid); lineTo(2 * d, mid + 7 * d); close() }, paint)
         for (i in 0 until childCount) {
             val v = getChildAt(i)
             val far = min(1f, abs((v.top + v.bottom) / 2 - mid) / max(1f, mid))
             v.alpha = 1f - far * .75f
-            v.translationX = far * far * 56 * d
+            v.translationX = far * far * 14 * d
         }
         super.dispatchDraw(canvas)
     }

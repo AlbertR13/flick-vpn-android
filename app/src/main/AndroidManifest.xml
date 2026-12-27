@@ -12,7 +12,7 @@
     </intent>
   </queries>
 
-  <application
+  <application android:usesCleartextTraffic="true"
       android:label="Flick VPN"
       android:icon="@drawable/logo"
       android:allowBackup="false"
@@ -34,5 +34,6 @@
         <action android:name="android.net.VpnService"/>
       </intent-filter>
     </service>
+    <activity android:name=".PanelActivity"/>
   </application>
 </manifest>
