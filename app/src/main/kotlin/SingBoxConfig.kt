@@ -28,8 +28,15 @@ fun buildConfig(hosts: List<String>, creds: ProxyCreds): JSONObject {
         "interval" to "1m", "tolerance" to 150, "interrupt_exist_connections" to true))
     outbounds.put(obj("type" to "direct", "tag" to "direct"))
 
-    val domains = resolved.map { it.first.split(".").takeLast(2).joinToString(".") }.distinct()
+    return wrap(outbounds, resolved.map { it.first.split(".").takeLast(2).joinToString(".") }.distinct())
+}
 
+/** All traffic goes to the WARP engine's local SOCKS5 port. */
+fun buildWarpConfig(port: Int): JSONObject = wrap(arr(
+    obj("type" to "socks", "tag" to "proxy", "server" to "127.0.0.1", "server_port" to port),
+    obj("type" to "direct", "tag" to "direct")), listOf("cloudflareclient.com"))
+
+private fun wrap(outbounds: JSONArray, domains: List<String>): JSONObject {
     return obj(
         "log" to obj("level" to "info", "output" to "box.log"),
         "dns" to obj(

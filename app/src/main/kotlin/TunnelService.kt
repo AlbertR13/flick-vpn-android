@@ -23,8 +23,9 @@ class TunnelService : VpnService(), PlatformInterface, CommandServerHandler {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val hosts = intent?.getStringArrayExtra("hosts")
-        if (hosts == null) { worker.execute { shutdown() }; return START_NOT_STICKY }
-        val creds = ProxyCreds(intent.getStringExtra("user")!!, intent.getStringExtra("pass")!!)
+        val warp = intent?.getBooleanExtra("warp", false) == true
+        if (hosts == null && !warp) { Warp.stop(); worker.execute { shutdown() }; return START_NOT_STICKY }
+        val creds = if (warp) null else ProxyCreds(intent!!.getStringExtra("user")!!, intent.getStringExtra("pass")!!)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("vpn", "VPN", NotificationManager.IMPORTANCE_LOW))
         startForeground(1, Notification.Builder(this, "vpn").setContentTitle("Flick VPN is running")
@@ -38,7 +39,9 @@ class TunnelService : VpnService(), PlatformInterface, CommandServerHandler {
                     })
                     server = Libbox.newCommandServer(this, this).also { it.start() }
                 }
-                server!!.startOrReloadService(buildConfig(hosts.toList(), creds).toString(), OverrideOptions())
+                if (warp) Warp.start(this) { worker.execute { shutdown() } } else Warp.stop()
+                val config = if (warp) buildWarpConfig(Warp.PORT) else buildConfig(hosts!!.toList(), creds!!)
+                server!!.startOrReloadService(config.toString(), OverrideOptions())
                 report("Connected")
             } catch (e: Exception) { shutdown(); report("Failed: ${e.message}") }
         }
@@ -46,6 +49,7 @@ class TunnelService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     private fun shutdown() {
+        Warp.stop()
         runCatching { server?.closeService() }
         runCatching { server?.close() }
         server = null

@@ -42,6 +42,23 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
 
+      - name: WARP engine
+        run: |
+          set -euo pipefail
+          url=https://github.com/arman-org/Aether/releases/download/arman-v2.4.0-1
+          while read abi sum; do
+            curl -fsSL -o e.tar.gz "$url/aether-android-$abi.tar.gz"
+            echo "$sum  e.tar.gz" | sha256sum -c -
+            rm -rf e && mkdir e && tar -xzf e.tar.gz -C e
+            out=app/src/main/jniLibs/$abi && mkdir -p $out
+            cp "$(find e -type f -name aether)" $out/libaether.so
+            find e -name libc++_shared.so -exec cp {} $out/ \;
+          done <<'LIST'
+          arm64-v8a abf96a03b09835538d934de05ce3eda42535f2b0a7441b8f99bc0ad7c854d934
+          armeabi-v7a 6c74401549f53b0772833d55dfd05f8a079ceb72ccf5c951aede10d9ae6bcddc
+          x86_64 b8aa6a0ab206b9f3d6c06a37cd1b7bdf2c1e597e7c30305ec5dcf11dc52fd6b0
+          LIST
+
       - if: github.ref_type != 'tag'
         run: gradle :app:assembleDebug
       - if: github.ref_type != 'tag'

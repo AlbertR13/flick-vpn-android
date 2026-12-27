@@ -18,6 +18,7 @@ import android.view.ViewGroup
 import android.widget.*
 import java.net.InetSocketAddress
 import java.util.Locale
+import android.content.res.ColorStateList
 import java.net.Socket
 import java.util.concurrent.Executors
 import javax.net.ssl.HttpsURLConnection
@@ -54,7 +55,10 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private var statusText: TextView? = null
     private var statusSub: TextView? = null
-    private var power: TextView? = null
+    private var power: ImageView? = null
+    private var usageText: TextView? = null
+    private var usageBar: ProgressBar? = null
+    private var usage: Pair<Long, Long>? = null // used, limit (bytes; limit <= 0 is unlimited)
     private var pill: LinearLayout? = null
     private var glow: View? = null
     private var pending: DataCenter? = null
@@ -72,6 +76,12 @@ class MainActivity : Activity() {
     private val green get() = Color.parseColor(if (dark) "#4CCF98" else "#1F9D6C")
     private val regular by lazy { resources.getFont(R.font.geist_regular) }
     private val semibold by lazy { resources.getFont(R.font.geist_semibold) }
+
+    private var warp: Boolean
+        get() = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("warp", false)
+        set(v) { getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("warp", v).apply() }
+
+    private fun startWarp() = startForegroundService(Intent(this@MainActivity, TunnelService::class.java).putExtra("warp", true))
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun rounded(color: Int, radius: Int = 20) =
@@ -109,12 +119,13 @@ class MainActivity : Activity() {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), dp(20)) }
         setContentView(FrameLayout(this).apply { setBackgroundColor(bg); fitsSystemWindows = true; addView(root) })
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
-        if (store.session == null) showLogin() else { showServers(); load() }
+        if (store.session == null && !warp) showLogin() else { showServers(); if (store.session != null) load() }
     }
     override fun onResume() {
         super.onResume()
         TunnelService.listener = { s -> runOnUiThread { renderStatus(s) } }
         renderStatus(TunnelService.status)
+        refreshUsage()
     }
     override fun onPause() { TunnelService.listener = null; super.onPause() }
     override fun onDestroy() { pinger.shutdownNow(); io.shutdown(); super.onDestroy() }
@@ -152,11 +163,12 @@ class MainActivity : Activity() {
         }, params(20, 60))
         gap()
         if (store.session != null) root.addView(icon("Cancel", "Cancel") { showServers() })
+        root.addView(icon("Use WARP, no account", "Use WARP") { warp = true; showServers() })
         root.addView(label("Your password goes only to Windscribe.", 13f, muted))
     }
 
-    private fun stopTunnel() = startService(Intent(this, TunnelService::class.java))
-    private fun forget() { pending = null; servers = listOf(); pings.clear() }
+    private fun stopTunnel() = startService(Intent(this@MainActivity, TunnelService::class.java))
+    private fun forget() { pending = null; servers = listOf(); pings.clear(); usage = null }
 
     private fun chooseAccount() {
         val names = store.accounts.keys.toList()
@@ -202,6 +214,7 @@ class MainActivity : Activity() {
     private fun load() = background({
         val who = store.active
         val s = api.getSession(store.session!!)
+        runOnUiThread { if (who == store.active) { usage = s.used to s.max; showUsage() } }
         who to api.getServers(s).filter { s.premium || !it.proOnly }
     }) { (who, list) -> if (who == store.active) servers = list; if (picking) refresh() else renderStatus(TunnelService.status) }
 
@@ -218,14 +231,35 @@ class MainActivity : Activity() {
         bar.addView(icon("⇥", "Sign out") { signOut() })
         root.addView(bar)
 
+        root.addView(LinearLayout(this).apply {
+            background = rounded(surface, 24); setPadding(dp(4), dp(4), dp(4), dp(4))
+            for ((name, isWarp) in listOf("Windscribe" to false, "WARP" to true))
+                addView(label(name, 14f, if (warp == isWarp) bg else muted, true).apply {
+                    gravity = Gravity.CENTER; minHeight = dp(40); isFocusable = true
+                    if (warp == isWarp) background = rounded(ink, 20)
+                    setOnClickListener {
+                        if (warp != isWarp) {
+                            stopTunnel(); warp = isWarp
+                            if (!isWarp && store.session == null) showLogin()
+                            else { showServers(); if (!isWarp && servers.isEmpty()) load() }
+                        }
+                    }
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+        }, params(4))
         val center = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
         statusText = label("", 34f, bold = true).apply { gravity = Gravity.CENTER }.also { center.addView(it) }
         statusSub = label("", 14f, muted).apply { gravity = Gravity.CENTER }.also { center.addView(it, params()) }
-        power = pillButton("") {
+        power = ImageView(this).apply {
+            setImageResource(R.drawable.bolt); setPadding(dp(38), dp(38), dp(38), dp(38))
+            isFocusable = true
+            setOnClickListener {
             if (TunnelService.status == "Connected" || TunnelService.status == "Connecting…")
-                startService(Intent(this, TunnelService::class.java))
-            else (pending ?: fastest() ?: servers.firstOrNull())?.let { select(it) }
-        }.also { center.addView(it, LinearLayout.LayoutParams(dp(200), dp(60)).apply { topMargin = dp(56) }) }
+                startService(Intent(this@MainActivity, TunnelService::class.java))
+            else if (warp) {
+                val ask = VpnService.prepare(this@MainActivity)
+                if (ask != null) startActivityForResult(ask, 1) else startWarp()
+            } else (pending ?: fastest() ?: servers.firstOrNull())?.let { select(it) }
+        } }.also { center.addView(it, LinearLayout.LayoutParams(dp(148), dp(148)).apply { topMargin = dp(40) }) }
         glow = center
         root.addView(center, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -235,7 +269,13 @@ class MainActivity : Activity() {
             addView(label("▶", 13f)); addView(label("", 22f).apply { setPadding(dp(14), 0, dp(12), 0) })
             addView(label("", 17f, bold = true), LinearLayout.LayoutParams(0, -2, 1f)); addView(label("", 14f, green))
         }
-        root.addView(pill)
+        usageText = label("", 13f, muted).also { root.addView(it, params(0)) }
+        usageBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000; progressTintList = ColorStateList.valueOf(green)
+        }.also { root.addView(it, params(4)) }
+        root.addView(pill, params(12))
+        showUsage()
+        if (warp) for (v in listOfNotNull(pill, usageText, usageBar)) v.visibility = View.GONE
         renderStatus(TunnelService.status)
     }
 
@@ -301,7 +341,7 @@ class MainActivity : Activity() {
 
     private fun signOut() {
         val hash = store.session
-        startService(Intent(this, TunnelService::class.java))
+        startService(Intent(this@MainActivity, TunnelService::class.java))
         store.removeActive(); forget()
         if (store.session == null) showLogin() else { showServers(); load() }
         if (hash != null) background({ api.deleteSessionQuietly(hash) }) {}
@@ -314,10 +354,12 @@ class MainActivity : Activity() {
         val dc = pending ?: fastest() ?: servers.firstOrNull()
         statusSub?.text = if (on || busy) dc?.let { "${it.name}, ${it.country}" } ?: ""
             else "Pick a server and connect through Windscribe."
+        if (warp) statusSub?.text = if (busy) "Finding a gateway. This can take a minute." else "Cloudflare WARP, no account needed."
         power?.apply {
-            text = if (on || busy) "Disconnect" else "Connect"
-            setTextColor(if (on || busy) ink else bg)
-            background = rounded(if (on || busy) surface else ink, 32)
+            contentDescription = if (on || busy) "Disconnect" else "Connect"
+            imageTintList = ColorStateList.valueOf(if (on) Color.WHITE else ink)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (on) green else surface) }
+            alpha = if (busy) .5f else 1f
         }
         glow?.background = if (!on) null else GradientDrawable().apply {
             gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = dp(190).toFloat()
@@ -327,6 +369,25 @@ class MainActivity : Activity() {
             (p.getChildAt(1) as TextView).text = dc?.let { flag(it.country) } ?: "🌐"
             (p.getChildAt(2) as TextView).text = dc?.let { "${country(it.country)} · ${it.name}" } ?: "Loading servers…"
             (p.getChildAt(3) as TextView).text = dc?.let { pings[it] }?.takeIf { it >= 0 }?.let { "$it ms" } ?: ""
+        }
+    }
+
+    private fun showUsage() {
+        val (used, limit) = usage ?: run { usageText?.text = "Data usage: loading…"; usageBar?.progress = 0; return }
+        fun gb(b: Long) = String.format(Locale.US, "%.2f GB", b / 1073741824.0)
+        usageText?.text = if (limit > 0) "${gb(used)} of ${gb(limit)} used · ${gb((limit - used).coerceAtLeast(0))} left"
+            else "${gb(used)} used · unlimited"
+        usageBar?.visibility = if (limit > 0) View.VISIBLE else View.GONE
+        if (warp) usageBar?.visibility = View.GONE
+        if (limit > 0) usageBar?.progress = (used * 1000 / limit).toInt().coerceIn(0, 1000)
+    }
+
+    private fun refreshUsage() {
+        val hash = store.session ?: return
+        io.execute {
+            runCatching { api.getSession(hash) }.onSuccess { s ->
+                runOnUiThread { if (hash == store.session) { usage = s.used to s.max; showUsage() } }
+            }
         }
     }
 
@@ -350,7 +411,7 @@ class MainActivity : Activity() {
         if (ask != null) startActivityForResult(ask, 1) else connect()
     }
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
-        if (request == 1 && result == RESULT_OK) connect()
+        if (request == 1 && result == RESULT_OK) { if (warp) startWarp() else connect() }
     }
     private fun connect() {
         val dc = pending ?: return

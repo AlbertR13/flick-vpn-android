@@ -9,3 +9,5 @@ Push to GitHub and download `flickvpn-apk` from the Actions run.
 Based on code from [this project](https://github.com/rasool-mrr/windbro-android), modified in December 2026.
 UI inspired by [Access](https://github.com/acylicide/access). Geist font: see `app/src/main/assets/Geist-OFL.txt`.
 Licensed under GPL-3.0-or-later (see LICENSE). Not affiliated with Windscribe.
+
+WARP uses the [Aether](https://github.com/CluvexStudio/Aether) engine; its setup is adapted from [this project](https://github.com/armanlife/arman-vpn-client) (GPL-3.0).

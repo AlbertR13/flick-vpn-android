@@ -19,7 +19,8 @@ class ApiError(message: String, val code: String? = null) : Exception(message)
 
 data class Captcha(val top: Int, val background: String, val slider: String)
 data class AuthToken(val token: String?, val captcha: Captcha?)
-data class Session(val authHash: String, val premium: Boolean, val locHash: String, val alc: List<String>)
+data class Session(val authHash: String, val premium: Boolean, val locHash: String, val alc: List<String>,
+    val used: Long = 0, val max: Long = -1)
 data class ProxyCreds(val username: String, val password: String)
 data class DataCenter(val name: String, val proOnly: Boolean, val hosts: List<String>, val country: String)
 
@@ -91,7 +92,8 @@ class WindscribeApi {
             d.optString("session_auth_hash").ifEmpty { fallbackHash },
             d.optInt("is_premium") != 0,
             d.optString("loc_hash"),
-            if (alc == null) emptyList() else (0 until alc.length()).map { alc.getString(it) })
+            if (alc == null) emptyList() else (0 until alc.length()).map { alc.getString(it) },
+            used = d.optLong("traffic_used"), max = d.optLong("traffic_max", -1))
     }
 
     private fun signed(path: String, time: Long, authenticated: Boolean): String {
