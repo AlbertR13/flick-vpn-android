@@ -1,0 +1,386 @@
+package app.flickvpn
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.*
+import java.net.InetSocketAddress
+import java.util.Locale
+import java.net.Socket
+import java.util.concurrent.Executors
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+
+private fun flag(code: String): String {
+    val c = code.uppercase().let { if (it == "UK") "GB" else it }
+    if (c.length != 2 || c.any { it !in 'A'..'Z' }) return "🌐"
+    return c.map { String(Character.toChars(0x1F1E6 + (it - 'A'))) }.joinToString("")
+}
+
+/** Time for a verified TLS handshake in ms, or null. Our app is outside the VPN, so this is direct. */
+private fun ping(host: String): Int? = runCatching {
+    val start = System.nanoTime()
+    Socket().use { raw ->
+        raw.connect(InetSocketAddress(host, 443), 3000)
+        raw.soTimeout = 3000
+        val tls = (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(raw, host, 443, true) as SSLSocket
+        tls.startHandshake()
+        check(HttpsURLConnection.getDefaultHostnameVerifier().verify(host, tls.session))
+    }
+    ((System.nanoTime() - start) / 1_000_000).toInt()
+}.getOrNull()
+
+private fun country(code: String) =
+    Locale("", if (code.equals("UK", true)) "GB" else code).getDisplayCountry(Locale.US).ifEmpty { code }
+
+class MainActivity : Activity() {
+    private val api = WindscribeApi()
+    private val io = Executors.newSingleThreadExecutor()
+    private val pinger = Executors.newFixedThreadPool(12)
+    private lateinit var store: Store
+    private lateinit var root: LinearLayout
+    private var statusText: TextView? = null
+    private var statusSub: TextView? = null
+    private var power: TextView? = null
+    private var pill: LinearLayout? = null
+    private var glow: View? = null
+    private var pending: DataCenter? = null
+    private var servers = listOf<DataCenter>()
+    private val pings = HashMap<DataCenter, Int>() // -1 = no answer
+    private var query = ""
+    private var picking = false
+    private var openCountry: String? = null
+    private var rows = listOf<Pair<String, List<DataCenter>>>()
+    private var heading: TextView? = null
+    private val adapter = WheelAdapter()
+
+    private var dark = true
+    private var bg = 0; private var surface = 0; private var ink = 0; private var muted = 0
+    private val green get() = Color.parseColor(if (dark) "#4CCF98" else "#1F9D6C")
+    private val regular by lazy { resources.getFont(R.font.geist_regular) }
+    private val semibold by lazy { resources.getFont(R.font.geist_semibold) }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun rounded(color: Int, radius: Int = 20) =
+        GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
+    private fun params(top: Int = 12, h: Int = -2) = LinearLayout.LayoutParams(-1, if (h > 0) dp(h) else h).apply { topMargin = dp(top) }
+    private fun label(text: String, size: Float, color: Int = ink, bold: Boolean = false) =
+        TextView(this).apply {
+            this.text = text; textSize = size; setTextColor(color); typeface = if (bold) semibold else regular
+        }
+    private fun pillButton(text: String, onClick: () -> Unit) = label(text, 16f, bg, true).apply {
+        gravity = Gravity.CENTER; background = rounded(ink, 32); isClickable = true; isFocusable = true
+        setOnClickListener { onClick() }
+    }
+    private fun icon(glyph: String, description: String, onClick: () -> Unit) = label(glyph, 22f, muted).apply {
+        gravity = Gravity.CENTER; minWidth = dp(48); minHeight = dp(48); contentDescription = description
+        isFocusable = true; setOnClickListener { onClick() }
+    }
+    private fun field(hintText: String, type: Int = InputType.TYPE_CLASS_TEXT) = EditText(this).apply {
+        hint = hintText; inputType = type; setTextColor(ink); setHintTextColor(muted); textSize = 16f
+        typeface = regular; background = rounded(surface); setPadding(dp(20), dp(16), dp(20), dp(16))
+    }
+    private fun gap(weight: Float = 1f) = root.addView(View(this), LinearLayout.LayoutParams(1, 0, weight))
+
+    override fun onCreate(b: Bundle?) {
+        dark = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("dark", true)
+        setTheme(if (dark) android.R.style.Theme_DeviceDefault_NoActionBar else android.R.style.Theme_DeviceDefault_Light_NoActionBar)
+        super.onCreate(b)
+        store = Store(this)
+        fun c(d: String, l: String) = Color.parseColor(if (dark) d else l)
+        bg = c("#161616", "#FFFFFF"); surface = c("#242424", "#EFEFEF")
+        ink = c("#F2F2F2", "#111111"); muted = c("#8A8A8A", "#808080")
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        if (!dark) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), dp(20)) }
+        setContentView(FrameLayout(this).apply { setBackgroundColor(bg); fitsSystemWindows = true; addView(root) })
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
+        if (store.session == null) showLogin() else { showServers(); load() }
+    }
+    override fun onResume() {
+        super.onResume()
+        TunnelService.listener = { s -> runOnUiThread { renderStatus(s) } }
+        renderStatus(TunnelService.status)
+    }
+    override fun onPause() { TunnelService.listener = null; super.onPause() }
+    override fun onDestroy() { pinger.shutdownNow(); io.shutdown(); super.onDestroy() }
+
+    private fun <T> background(work: () -> T, done: (T) -> Unit) = io.execute {
+        try { val r = work(); runOnUiThread { done(r) } }
+        catch (e: Exception) { runOnUiThread { Toast.makeText(this, e.message, Toast.LENGTH_LONG).show() } }
+    }
+
+    private fun showLogin() {
+        root.removeAllViews()
+        statusText = null; statusSub = null; power = null; pill = null; glow = null; picking = false
+        gap()
+        root.addView(label("Sign in", 32f, bold = true))
+        root.addView(label("Use your Windscribe account.", 15f, muted), params(8))
+        val user = field("Username")
+        val pass = field("Password", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val code = field("2FA code (if you use it)", InputType.TYPE_CLASS_NUMBER)
+        root.addView(user, params(28)); root.addView(pass, params()); root.addView(code, params())
+        root.addView(pillButton("Sign in") {
+            val u = user.text.toString().trim()
+            val p = pass.text.toString()
+            val two = code.text.toString().ifEmpty { null }
+            background({ api.requestAuthToken(u, p) }) { auth ->
+                fun finish(view: CaptchaView?) = background({
+                    api.createSession(u, p, auth.token, view?.solution, view?.trailX?.toList(), view?.trailY?.toList(), two)
+                }) { stopTunnel(); forget(); store.add(u, it.authHash); showServers(); load() }
+                val c = auth.captcha
+                if (c == null) finish(null) else {
+                    val view = CaptchaView(this, c)
+                    AlertDialog.Builder(this).setTitle("Slide the piece into place").setView(view)
+                        .setPositiveButton("OK") { _, _ -> finish(view) }.setNegativeButton("Cancel", null).show()
+                }
+            }
+        }, params(20, 60))
+        gap()
+        if (store.session != null) root.addView(icon("Cancel", "Cancel") { showServers() })
+        root.addView(label("Your password goes only to Windscribe.", 13f, muted))
+    }
+
+    private fun stopTunnel() = startService(Intent(this, TunnelService::class.java))
+    private fun forget() { pending = null; servers = listOf(); pings.clear() }
+
+    private fun chooseAccount() {
+        val names = store.accounts.keys.toList()
+        AlertDialog.Builder(this).setTitle("Accounts")
+            .setSingleChoiceItems(names.toTypedArray(), names.indexOf(store.active)) { d, i ->
+                d.dismiss()
+                if (names[i] != store.active) { stopTunnel(); forget(); store.active = names[i]; showServers(); load() }
+            }
+            .setPositiveButton("Add account") { _, _ -> showLogin() }.setNegativeButton("Close", null).show()
+    }
+
+    private fun chooseMode() {
+        val modes = arrayOf("All apps use the VPN", "Selected apps bypass the VPN", "Only selected apps use the VPN")
+        AlertDialog.Builder(this).setTitle("Split tunneling")
+            .setSingleChoiceItems(modes, store.appMode) { d, i ->
+                d.dismiss()
+                if (i == 0) { store.appMode = 0; reconnectHint() } else chooseApps(i)
+            }.show()
+    }
+
+    private fun chooseApps(mode: Int) {
+        val launchable = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val found = packageManager.queryIntentActivities(launchable, 0)
+            .filter { it.activityInfo.packageName != packageName }
+            .distinctBy { it.activityInfo.packageName }
+            .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
+            .sortedBy { it.first.lowercase() }
+        val picked = store.apps.toMutableSet()
+        AlertDialog.Builder(this).setTitle("Choose apps")
+            .setMultiChoiceItems(found.map { it.first }.toTypedArray(), BooleanArray(found.size) { found[it].second in picked }) { _, i, on ->
+                if (on) picked.add(found[i].second) else picked.remove(found[i].second)
+            }
+            .setPositiveButton("Save") { _, _ -> store.apps = picked; store.appMode = mode; reconnectHint() }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun reconnectHint() {
+        if (TunnelService.status == "Connected") Toast.makeText(this, "Reconnect to apply", Toast.LENGTH_LONG).show()
+    }
+
+    private fun key(dc: DataCenter) = "${dc.country}|${dc.name}"
+
+    private fun load() = background({
+        val who = store.active
+        val s = api.getSession(store.session!!)
+        who to api.getServers(s).filter { s.premium || !it.proOnly }
+    }) { (who, list) -> if (who == store.active) servers = list; if (picking) refresh() else renderStatus(TunnelService.status) }
+
+    private fun showServers() {
+        root.removeAllViews()
+        picking = false
+        val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        bar.addView(label("Flick VPN", 16f, muted, true), LinearLayout.LayoutParams(0, -2, 1f))
+        bar.addView(icon(if (dark) "☼" else "☾", "Switch light or dark theme") {
+            getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("dark", !dark).apply(); recreate()
+        })
+        bar.addView(icon("▦", "Split tunneling") { chooseMode() })
+        bar.addView(icon(store.active?.take(1)?.uppercase() ?: "+", "Accounts") { chooseAccount() })
+        bar.addView(icon("⇥", "Sign out") { signOut() })
+        root.addView(bar)
+
+        val center = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        statusText = label("", 34f, bold = true).apply { gravity = Gravity.CENTER }.also { center.addView(it) }
+        statusSub = label("", 14f, muted).apply { gravity = Gravity.CENTER }.also { center.addView(it, params()) }
+        power = pillButton("") {
+            if (TunnelService.status == "Connected" || TunnelService.status == "Connecting…")
+                startService(Intent(this, TunnelService::class.java))
+            else (pending ?: fastest() ?: servers.firstOrNull())?.let { select(it) }
+        }.also { center.addView(it, LinearLayout.LayoutParams(dp(200), dp(60)).apply { topMargin = dp(56) }) }
+        glow = center
+        root.addView(center, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        pill = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; background = rounded(surface, 24); setPadding(dp(20), dp(20), dp(20), dp(20))
+            isFocusable = true; setOnClickListener { openCountry = null; showPicker() }
+            addView(label("▶", 13f)); addView(label("", 22f).apply { setPadding(dp(14), 0, dp(12), 0) })
+            addView(label("", 17f, bold = true), LinearLayout.LayoutParams(0, -2, 1f)); addView(label("", 14f, green))
+        }
+        root.addView(pill)
+        renderStatus(TunnelService.status)
+    }
+
+    private fun showPicker() {
+        root.removeAllViews()
+        picking = true; query = ""; statusText = null; statusSub = null; power = null; pill = null; glow = null
+        val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        bar.addView(icon("‹", "Back") { back() })
+        heading = label("", 16f, muted).also { bar.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+        bar.addView(icon("↻", "Ping all servers") { pingAll() })
+        root.addView(bar)
+        val search = field("Type to find a country or city")
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) { query = s.toString().trim(); refresh() }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        root.addView(search, params(4))
+        val wheel = Wheel(this, surface, muted, ink).apply { adapter = this@MainActivity.adapter }
+        wheel.setOnItemClickListener { _, _, i, _ ->
+            val (name, list) = rows[i - wheel.headerViewsCount]
+            if (openCountry == null && query.isEmpty() && !name.startsWith("★")) { openCountry = name; refresh(); wheel.setSelection(0) }
+            else select(list.first())
+        }
+        wheel.setOnItemLongClickListener { _, _, i, _ ->
+            val row = rows.getOrNull(i - wheel.headerViewsCount)
+            if (row != null && (openCountry != null || query.isNotEmpty() || row.first.startsWith("★"))) {
+                val k = key(row.second.first())
+                store.favorites = if (k in store.favorites) store.favorites - k else store.favorites + k
+                refresh()
+            } else Toast.makeText(this, "Open a country and hold a city to save it", Toast.LENGTH_SHORT).show()
+            true
+        }
+        root.addView(wheel, LinearLayout.LayoutParams(-1, 0, 1f))
+        refresh()
+    }
+
+    private fun back() {
+        if (openCountry != null) { openCountry = null; refresh() } else showServers()
+    }
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() { if (picking) back() else super.onBackPressed() }
+
+    private fun best(list: List<DataCenter>) = list.mapNotNull { pings[it] }.filter { it >= 0 }.minOrNull()
+
+    private fun refresh() {
+        val c = openCountry
+        rows = if (c == null && query.isEmpty()) servers.groupBy { country(it.country) }.toList()
+        else servers.filter {
+            if (query.isNotEmpty()) it.name.contains(query, true) || country(it.country).contains(query, true)
+            else country(it.country) == c
+        }.map { it.name to listOf(it) }
+        rows = rows.sortedWith(compareBy({ best(it.second) ?: Int.MAX_VALUE }, { it.first }))
+        val fav = store.favorites
+        if (c == null && query.isEmpty())
+            rows = servers.filter { key(it) in fav }.map { "★ ${it.name}" to listOf(it) } + rows
+        else rows = rows.map { (n, l) -> (if (key(l.first()) in fav) "★ $n" else n) to l }
+            .sortedByDescending { it.first.startsWith("★") }
+        heading?.text = c ?: "Servers"
+        renderStatus(TunnelService.status)
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun signOut() {
+        val hash = store.session
+        startService(Intent(this, TunnelService::class.java))
+        store.removeActive(); forget()
+        if (store.session == null) showLogin() else { showServers(); load() }
+        if (hash != null) background({ api.deleteSessionQuietly(hash) }) {}
+    }
+
+    private fun renderStatus(s: String) {
+        val on = s == "Connected"
+        val busy = s == "Connecting…"
+        statusText?.text = if (on) "Protected" else if (s == "Disconnected") "Not Connected" else s
+        val dc = pending ?: fastest() ?: servers.firstOrNull()
+        statusSub?.text = if (on || busy) dc?.let { "${it.name}, ${it.country}" } ?: ""
+            else "Pick a server and connect through Windscribe."
+        power?.apply {
+            text = if (on || busy) "Disconnect" else "Connect"
+            setTextColor(if (on || busy) ink else bg)
+            background = rounded(if (on || busy) surface else ink, 32)
+        }
+        glow?.background = if (!on) null else GradientDrawable().apply {
+            gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = dp(190).toFloat()
+            colors = intArrayOf((green and 0xFFFFFF) or 0x55000000, green and 0xFFFFFF)
+        }
+        pill?.let { p ->
+            (p.getChildAt(1) as TextView).text = dc?.let { flag(it.country) } ?: "🌐"
+            (p.getChildAt(2) as TextView).text = dc?.let { "${country(it.country)} · ${it.name}" } ?: "Loading servers…"
+            (p.getChildAt(3) as TextView).text = dc?.let { pings[it] }?.takeIf { it >= 0 }?.let { "$it ms" } ?: ""
+        }
+    }
+
+    private fun fastest() = pings.filterValues { it >= 0 }.minByOrNull { it.value }?.key
+
+    private fun pingAll() {
+        if (servers.isEmpty()) return
+        pings.clear(); refresh()
+        Toast.makeText(this, "Pinging ${servers.size} servers…", Toast.LENGTH_SHORT).show()
+        for (dc in servers) pinger.execute {
+            val ms = dc.hosts.take(2).mapNotNull { ping(it) }.minOrNull() ?: -1
+            runOnUiThread { pings[dc] = ms; if (picking) refresh() else renderStatus(TunnelService.status) }
+        }
+    }
+
+    private fun select(dc: DataCenter) {
+        pending = dc
+        showServers()
+        renderStatus(TunnelService.status)
+        val ask = VpnService.prepare(this)
+        if (ask != null) startActivityForResult(ask, 1) else connect()
+    }
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        if (request == 1 && result == RESULT_OK) connect()
+    }
+    private fun connect() {
+        val dc = pending ?: return
+        val hash = store.session ?: return
+        background({ api.getCredentials(hash) }) { c ->
+            startForegroundService(Intent(this, TunnelService::class.java)
+                .putExtra("hosts", dc.hosts.toTypedArray()).putExtra("user", c.username).putExtra("pass", c.password))
+        }
+    }
+
+    private inner class WheelAdapter : BaseAdapter() {
+        override fun getCount() = rows.size
+        override fun getItem(i: Int) = rows[i]
+        override fun getItemId(i: Int) = i.toLong()
+        override fun getView(i: Int, old: View?, parent: ViewGroup): View {
+            val row = old as? LinearLayout ?: LinearLayout(this@MainActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(Wheel.ROW)
+                setPadding(dp(64), 0, dp(20), 0)
+                addView(label("", 22f).apply { setPadding(0, 0, dp(14), 0) })
+                addView(label("", 17f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(label("", 14f, green))
+            }
+            val (name, list) = rows[i]
+            (row.getChildAt(0) as TextView).apply {
+                text = flag(list.first().country); visibility = if (openCountry == null) View.VISIBLE else View.GONE
+            }
+            (row.getChildAt(1) as TextView).text = name
+            (row.getChildAt(2) as TextView).text = best(list)?.let { "$it ms" }
+                ?: if (list.all { pings[it] == -1 }) "no reply" else ""
+            return row
+        }
+    }
+}

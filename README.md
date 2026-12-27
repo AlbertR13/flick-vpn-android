@@ -1,0 +1,11 @@
+# Flick VPN
+
+An unofficial Windscribe client for Android, powered by sing-box.
+
+## Build
+Push to GitHub and download `flickvpn-apk` from the Actions run.
+
+## Credits and license
+Based on code from [this project](https://github.com/rasool-mrr/windbro-android), modified in December 2026.
+UI inspired by [Access](https://github.com/acylicide/access). Geist font: see `app/src/main/assets/Geist-OFL.txt`.
+Licensed under GPL-3.0-or-later (see LICENSE). Not affiliated with Windscribe.
