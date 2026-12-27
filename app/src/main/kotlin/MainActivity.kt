@@ -117,9 +117,10 @@ class MainActivity : Activity() {
         window.navigationBarColor = bg
         if (!dark) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), dp(20)) }
-        setContentView(FrameLayout(this).apply { setBackgroundColor(bg); fitsSystemWindows = true; addView(root) })
+        setContentView(FrameLayout(this).apply { setBackgroundColor(bg); fitsSystemWindows = true; addView(root, FrameLayout.LayoutParams(minOf(resources.displayMetrics.widthPixels, dp(560)), -1, Gravity.CENTER_HORIZONTAL))
+            layoutDirection = if (lang() == "fa") View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR })
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
-        if (store.session == null && !warp) showLogin() else { showServers(); if (store.session != null) load() }
+        showServers(); if (store.session != null) load()
     }
     override fun onResume() {
         super.onResume()
@@ -137,15 +138,15 @@ class MainActivity : Activity() {
 
     private fun showLogin() {
         root.removeAllViews()
-        statusText = null; statusSub = null; power = null; pill = null; glow = null; picking = false
+        statusText = null; statusSub = null; power = null; pill = null; glow = null; picking = true
         gap()
-        root.addView(label("Sign in", 32f, bold = true))
-        root.addView(label("Use your Windscribe account.", 15f, muted), params(8))
-        val user = field("Username")
-        val pass = field("Password", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        val code = field("2FA code (if you use it)", InputType.TYPE_CLASS_NUMBER)
+        root.addView(label(tr("Sign in"), 32f, bold = true))
+        root.addView(label(tr("Use your Windscribe account."), 15f, muted), params(8))
+        val user = field(tr("Username"))
+        val pass = field(tr("Password"), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        val code = field(tr("2FA code (if you use it)"), InputType.TYPE_CLASS_NUMBER)
         root.addView(user, params(28)); root.addView(pass, params()); root.addView(code, params())
-        root.addView(pillButton("Sign in") {
+        root.addView(pillButton(tr("Sign in")) {
             val u = user.text.toString().trim()
             val p = pass.text.toString()
             val two = code.text.toString().ifEmpty { null }
@@ -162,9 +163,8 @@ class MainActivity : Activity() {
             }
         }, params(20, 60))
         gap()
-        if (store.session != null) root.addView(icon("Cancel", "Cancel") { showServers() })
-        root.addView(icon("Use WARP, no account", "Use WARP") { warp = true; showServers() })
-        root.addView(label("Your password goes only to Windscribe.", 13f, muted))
+        root.addView(icon(tr("Cancel"), tr("Cancel")) { showServers() })
+        root.addView(label(tr("Your password goes only to Windscribe."), 13f, muted))
     }
 
     private fun stopTunnel() = startService(Intent(this@MainActivity, TunnelService::class.java))
@@ -172,17 +172,17 @@ class MainActivity : Activity() {
 
     private fun chooseAccount() {
         val names = store.accounts.keys.toList()
-        AlertDialog.Builder(this).setTitle("Accounts")
+        AlertDialog.Builder(this).setTitle(tr("Accounts"))
             .setSingleChoiceItems(names.toTypedArray(), names.indexOf(store.active)) { d, i ->
                 d.dismiss()
                 if (names[i] != store.active) { stopTunnel(); forget(); store.active = names[i]; showServers(); load() }
             }
-            .setPositiveButton("Add account") { _, _ -> showLogin() }.setNegativeButton("Close", null).show()
+            .setPositiveButton(tr("Add account")) { _, _ -> showLogin() }.setNegativeButton(tr("Close"), null).show()
     }
 
     private fun chooseMode() {
         val modes = arrayOf("All apps use the VPN", "Selected apps bypass the VPN", "Only selected apps use the VPN")
-        AlertDialog.Builder(this).setTitle("Split tunneling")
+        AlertDialog.Builder(this).setTitle(tr("Split tunneling"))
             .setSingleChoiceItems(modes, store.appMode) { d, i ->
                 d.dismiss()
                 if (i == 0) { store.appMode = 0; reconnectHint() } else chooseApps(i)
@@ -197,11 +197,11 @@ class MainActivity : Activity() {
             .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
             .sortedBy { it.first.lowercase() }
         val picked = store.apps.toMutableSet()
-        AlertDialog.Builder(this).setTitle("Choose apps")
+        AlertDialog.Builder(this).setTitle(tr("Choose apps"))
             .setMultiChoiceItems(found.map { it.first }.toTypedArray(), BooleanArray(found.size) { found[it].second in picked }) { _, i, on ->
                 if (on) picked.add(found[i].second) else picked.remove(found[i].second)
             }
-            .setPositiveButton("Save") { _, _ -> store.apps = picked; store.appMode = mode; reconnectHint() }
+            .setPositiveButton(tr("Save")) { _, _ -> store.apps = picked; store.appMode = mode; reconnectHint() }
             .setNegativeButton("Cancel", null).show()
     }
 
@@ -223,12 +223,7 @@ class MainActivity : Activity() {
         picking = false
         val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         bar.addView(label("Flick VPN", 16f, muted, true), LinearLayout.LayoutParams(0, -2, 1f))
-        bar.addView(icon(if (dark) "☼" else "☾", "Switch light or dark theme") {
-            getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("dark", !dark).apply(); recreate()
-        })
-        bar.addView(icon("▦", "Split tunneling") { chooseMode() })
-        bar.addView(icon(store.active?.take(1)?.uppercase() ?: "+", "Accounts") { chooseAccount() })
-        bar.addView(icon("⇥", "Sign out") { signOut() })
+        bar.addView(icon("⚙", tr("Settings")) { showSettings() })
         root.addView(bar)
 
         root.addView(LinearLayout(this).apply {
@@ -240,8 +235,8 @@ class MainActivity : Activity() {
                     setOnClickListener {
                         if (warp != isWarp) {
                             stopTunnel(); warp = isWarp
-                            if (!isWarp && store.session == null) showLogin()
-                            else { showServers(); if (!isWarp && servers.isEmpty()) load() }
+                            showServers()
+                            if (!isWarp && servers.isEmpty() && store.session != null) load()
                         }
                     }
                 }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -258,14 +253,14 @@ class MainActivity : Activity() {
             else if (warp) {
                 val ask = VpnService.prepare(this@MainActivity)
                 if (ask != null) startActivityForResult(ask, 1) else startWarp()
-            } else (pending ?: fastest() ?: servers.firstOrNull())?.let { select(it) }
+            } else if (store.session == null) showLogin() else (pending ?: fastest() ?: servers.firstOrNull())?.let { select(it) }
         } }.also { center.addView(it, LinearLayout.LayoutParams(dp(148), dp(148)).apply { topMargin = dp(40) }) }
         glow = center
         root.addView(center, LinearLayout.LayoutParams(-1, 0, 1f))
 
         pill = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL; background = rounded(surface, 24); setPadding(dp(20), dp(20), dp(20), dp(20))
-            isFocusable = true; setOnClickListener { openCountry = null; showPicker() }
+            isFocusable = true; setOnClickListener { if (store.session == null) showLogin() else { openCountry = null; showPicker() } }
             addView(label("▶", 13f)); addView(label("", 22f).apply { setPadding(dp(14), 0, dp(12), 0) })
             addView(label("", 17f, bold = true), LinearLayout.LayoutParams(0, -2, 1f)); addView(label("", 14f, green))
         }
@@ -279,6 +274,54 @@ class MainActivity : Activity() {
         renderStatus(TunnelService.status)
     }
 
+    private fun city(dc: DataCenter) = dc.name.substringAfter(": ")
+
+    private fun showSettings() {
+        root.removeAllViews()
+        statusText = null; statusSub = null; power = null; pill = null; glow = null; picking = true; openCountry = null
+        val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        bar.addView(icon("‹", tr("Back")) { showServers() })
+        bar.addView(label(tr("Settings"), 20f, bold = true))
+        root.addView(bar)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        val ui = getSharedPreferences("ui", MODE_PRIVATE)
+        fun section(name: String) = list.addView(label(name, 13f, green, true), params(20))
+        fun item(name: String, value: String, onClick: () -> Unit) = list.addView(LinearLayout(this).apply {
+            background = rounded(surface, 18); setPadding(dp(18), dp(16), dp(18), dp(16)); isFocusable = true
+            addView(label(name, 15f), LinearLayout.LayoutParams(0, -2, 1f)); addView(label(value, 14f, muted))
+            setOnClickListener { onClick() }
+        }, params(8))
+        fun choice(name: String, key: String, values: List<String>, names: List<String>) {
+            val now = values.indexOf(ui.getString(key, "")).coerceAtLeast(0)
+            item(name, names[now]) {
+                AlertDialog.Builder(this).setTitle(name).setSingleChoiceItems(names.toTypedArray(), now) { d, i ->
+                    d.dismiss(); ui.edit().putString(key, values[i]).apply()
+                    if (key == "lang") recreate() else showSettings()
+                }.show()
+            }
+        }
+        fun text(name: String, key: String) = item(name, ui.getString(key, "")!!.ifEmpty { tr("Auto") }) {
+            val input = EditText(this).apply { setText(ui.getString(key, "")); setSingleLine() }
+            AlertDialog.Builder(this).setTitle(name).setView(input)
+                .setPositiveButton("OK") { _, _ -> ui.edit().putString(key, input.text.toString().trim()).apply(); showSettings() }.show()
+        }
+        section("Windscribe")
+        item(tr("Accounts"), store.active ?: tr("Sign in")) { if (store.session == null) showLogin() else chooseAccount() }
+        if (store.session != null) item(tr("Sign out"), "") { signOut() }
+        section("WARP")
+        choice(tr("Protocol"), "warp_transport", listOf("", "h3"), listOf("HTTP/2", "HTTP/3"))
+        choice(tr("Obfuscation (HTTP/3)"), "warp_noize", listOf("", "off", "light", "balanced", "gfw", "aggressive"),
+            listOf("Firewall", "Off", "Light", "Balanced", "GFW", "Aggressive"))
+        choice(tr("Scan"), "warp_scan", listOf("", "balanced", "thorough", "verified", "ironclad"),
+            listOf("Turbo", "Balanced", "Thorough", "Verified", "Ironclad"))
+        text("SNI", "warp_sni"); text("Endpoint", "warp_peer"); text("MTU", "warp_mtu")
+        section(tr("App"))
+        item(tr("Split tunneling"), "") { chooseMode() }
+        choice(tr("Language"), "lang", listOf("", "en", "fa", "tr", "ru"), listOf(tr("Auto"), "English", "فارسی", "Türkçe", "Русский"))
+        item(tr("Theme"), tr(if (dark) "Dark" else "Light")) { ui.edit().putBoolean("dark", !dark).apply(); recreate() }
+    }
+
     private fun showPicker() {
         root.removeAllViews()
         picking = true; query = ""; statusText = null; statusSub = null; power = null; pill = null; glow = null
@@ -287,7 +330,7 @@ class MainActivity : Activity() {
         heading = label("", 16f, muted).also { bar.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
         bar.addView(icon("↻", "Ping all servers") { pingAll() })
         root.addView(bar)
-        val search = field("Type to find a country or city")
+        val search = field(tr("Type to find a country or city"))
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) { query = s.toString().trim(); refresh() }
@@ -314,7 +357,7 @@ class MainActivity : Activity() {
     }
 
     private fun back() {
-        if (openCountry != null) { openCountry = null; refresh() } else showServers()
+        if (openCountry != null && rows.isNotEmpty()) { openCountry = null; refresh() } else showServers()
     }
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { if (picking) back() else super.onBackPressed() }
@@ -327,14 +370,14 @@ class MainActivity : Activity() {
         else servers.filter {
             if (query.isNotEmpty()) it.name.contains(query, true) || country(it.country).contains(query, true)
             else country(it.country) == c
-        }.map { it.name to listOf(it) }
+        }.map { city(it) to listOf(it) }
         rows = rows.sortedWith(compareBy({ best(it.second) ?: Int.MAX_VALUE }, { it.first }))
         val fav = store.favorites
         if (c == null && query.isEmpty())
             rows = servers.filter { key(it) in fav }.map { "★ ${it.name}" to listOf(it) } + rows
         else rows = rows.map { (n, l) -> (if (key(l.first()) in fav) "★ $n" else n) to l }
             .sortedByDescending { it.first.startsWith("★") }
-        heading?.text = c ?: "Servers"
+        heading?.text = c ?: tr("Servers")
         renderStatus(TunnelService.status)
         adapter.notifyDataSetChanged()
     }
@@ -343,18 +386,18 @@ class MainActivity : Activity() {
         val hash = store.session
         startService(Intent(this@MainActivity, TunnelService::class.java))
         store.removeActive(); forget()
-        if (store.session == null) showLogin() else { showServers(); load() }
+        showServers(); if (store.session != null) load()
         if (hash != null) background({ api.deleteSessionQuietly(hash) }) {}
     }
 
     private fun renderStatus(s: String) {
         val on = s == "Connected"
         val busy = s == "Connecting…"
-        statusText?.text = if (on) "Protected" else if (s == "Disconnected") "Not Connected" else s
+        statusText?.text = if (on) tr("Protected") else if (s == "Disconnected") tr("Not Connected") else s
         val dc = pending ?: fastest() ?: servers.firstOrNull()
-        statusSub?.text = if (on || busy) dc?.let { "${it.name}, ${it.country}" } ?: ""
-            else "Pick a server and connect through Windscribe."
-        if (warp) statusSub?.text = if (busy) "Finding a gateway. This can take a minute." else "Cloudflare WARP, no account needed."
+        statusSub?.text = if (on || busy) dc?.let { "${city(it)}, ${it.country}" } ?: ""
+            else tr("Pick a server and connect through Windscribe.")
+        if (warp) statusSub?.text = if (busy) tr("Finding a gateway. This can take a minute.") else tr("Cloudflare WARP, no account needed.")
         power?.apply {
             contentDescription = if (on || busy) "Disconnect" else "Connect"
             imageTintList = ColorStateList.valueOf(if (on) Color.WHITE else ink)
@@ -367,13 +410,13 @@ class MainActivity : Activity() {
         }
         pill?.let { p ->
             (p.getChildAt(1) as TextView).text = dc?.let { flag(it.country) } ?: "🌐"
-            (p.getChildAt(2) as TextView).text = dc?.let { "${country(it.country)} · ${it.name}" } ?: "Loading servers…"
+            (p.getChildAt(2) as TextView).text = dc?.let { "${country(it.country)} · ${city(it)}" } ?: tr("Loading servers…")
             (p.getChildAt(3) as TextView).text = dc?.let { pings[it] }?.takeIf { it >= 0 }?.let { "$it ms" } ?: ""
         }
     }
 
     private fun showUsage() {
-        val (used, limit) = usage ?: run { usageText?.text = "Data usage: loading…"; usageBar?.progress = 0; return }
+        val (used, limit) = usage ?: run { usageText?.text = tr("Data usage: loading…"); usageBar?.progress = 0; return }
         fun gb(b: Long) = String.format(Locale.US, "%.2f GB", b / 1073741824.0)
         usageText?.text = if (limit > 0) "${gb(used)} of ${gb(limit)} used · ${gb((limit - used).coerceAtLeast(0))} left"
             else "${gb(used)} used · unlimited"
