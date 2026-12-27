@@ -279,16 +279,33 @@ class MainActivity : Activity() {
         // Order: connect button, server, status.
         center.removeAllViews()
         center.addView(power, LinearLayout.LayoutParams(dp(148), dp(148)))
-        root.removeView(pill)
-        center.addView(pill, params(28))
         center.addView(statusText, params(24))
         center.addView(statusSub, params(4))
         if (local) for (v in listOfNotNull(pill, usageText, usageBar)) v.visibility = View.GONE
-        if (fox) center.addView(label(tr("Firefox account and servers"), 15f, ink, true).apply {
-            gravity = Gravity.CENTER; background = rounded(surface, 24); setPadding(dp(16), dp(16), dp(16), dp(16))
-            setOnClickListener { startActivity(Intent(this@MainActivity, PanelActivity::class.java)) }
-        }, 1, params(28))
+        if (fox) root.addView(label("▶  " + getSharedPreferences("ui", MODE_PRIVATE).getString("fox_name", tr("Choose server")), 17f, ink, true).apply {
+            background = rounded(surface, 24); setPadding(dp(20), dp(22), dp(20), dp(22)); isFocusable = true
+            setOnClickListener { chooseFoxServer() }
+        }, params(12))
         renderStatus(TunnelService.status)
+    }
+
+    private fun chooseFoxServer() {
+        Toast.makeText(this, tr("Loading servers…"), Toast.LENGTH_SHORT).show()
+        background({
+            FirefoxCore.start(this)
+            val a = org.json.JSONObject(FirefoxCore.api("/api/locations")).optJSONArray("locations")
+            (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }
+        }) { list ->
+            // No list usually means no account yet: the panel is where one signs in.
+            if (list.isEmpty()) { startActivity(Intent(this, PanelActivity::class.java)); return@background }
+            val names = list.map { flag(it.getString("code")) + "  " + it.getString("name") }
+            AlertDialog.Builder(this).setTitle(tr("Servers")).setItems(names.toTypedArray()) { _, i ->
+                background({ FirefoxCore.api("/api/location", org.json.JSONObject().put("country", list[i].getString("code")).toString()) }) {
+                    getSharedPreferences("ui", MODE_PRIVATE).edit().putString("fox_name", names[i]).apply()
+                    if (fox) showServers()
+                }
+            }.show()
+        }
     }
 
     private fun city(dc: DataCenter) = dc.name.substringAfter(": ")
@@ -339,6 +356,8 @@ class MainActivity : Activity() {
         choice("TLS fingerprint", "warp_fp", listOf("", "chrome", "firefox"), listOf("Default", "Chrome", "Firefox"))
         choice("IP", "warp_ip", listOf("", "v4", "v6"), listOf(tr("Auto"), "IPv4", "IPv6"))
         text("MTU", "warp_mtu", "1280")
+        section("Firefox")
+        item(tr("Firefox account and servers"), "›") { startActivity(Intent(this, PanelActivity::class.java)) }
         section(tr("App"))
         item(tr("Split tunneling"), "") { chooseMode() }
         choice(tr("Language"), "lang", listOf("", "en", "fa", "tr", "ru"), listOf(tr("Auto"), "English", "فارسی", "Türkçe", "Русский"))

@@ -14,6 +14,18 @@ import kotlin.concurrent.thread
 object FirefoxCore {
     private var process: Process? = null
 
+    /** Calls the panel's own API; a body makes it a POST. */
+    fun api(path: String, body: String? = null): String {
+        val c = java.net.URL("http://127.0.0.1:10820$path").openConnection(java.net.Proxy.NO_PROXY) as java.net.HttpURLConnection
+        c.connectTimeout = 5000; c.readTimeout = 20000
+        if (body != null) {
+            c.doOutput = true; c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(body.toByteArray()) }
+        }
+        check(c.responseCode in 200..299) { "Firefox VPN: open the panel and sign in (${c.responseCode})." }
+        return c.inputStream.bufferedReader().readText()
+    }
+
     @Synchronized fun start(context: Context) {
         if (process?.isAlive != true) {
             val bin = File(context.applicationInfo.nativeLibraryDir, "libfirefox.so")

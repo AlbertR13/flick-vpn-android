@@ -9,6 +9,7 @@ fun Context.lang(): String = getSharedPreferences("ui", Context.MODE_PRIVATE).ge
 private val table = """
 Firefox account and servers|حساب و سرورهای Firefox|Firefox hesabı ve sunucular|Аккаунт и серверы Firefox
 Suggested names|نام‌های پیشنهادی|Önerilen adlar|Предлагаемые имена
+Choose server|انتخاب سرور|Sunucu seç|Выбрать сервер
 Settings|تنظیمات|Ayarlar|Настройки
 Back|بازگشت|Geri|Назад
 Cancel|انصراف|İptal|Отмена
