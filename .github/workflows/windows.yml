@@ -23,7 +23,7 @@ jobs:
           find ae -type f \( -name aether.exe -o -name "*.dll" \) -exec cp {} pc/bin/ \;
       - name: Build
         run: |
-          pip install pyinstaller==6.11.1
-          pyinstaller --onefile --noconsole --uac-admin --name FlickVPN --add-data "pc/ui;ui" --add-data "pc/bin;bin" pc/flick.py
+          pip install pillow pyinstaller==6.11.1 pywebview==5.3.2
+          pyinstaller --onefile --noconsole --uac-admin --icon pc/ui/art.png --name FlickVPN --add-data "pc/ui;ui" --add-data "pc/bin;bin" pc/flick.py
       - uses: actions/upload-artifact@v4
         with: { name: flickvpn-windows, path: dist/FlickVPN.exe }

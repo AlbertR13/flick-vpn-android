@@ -1,5 +1,5 @@
 """Flick VPN for Windows: a local web interface that drives sing-box and Aether."""
-import base64, json, os, secrets, shutil, socket, subprocess, sys, threading, time, webbrowser
+import base64, json, os, secrets, socket, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -10,7 +10,7 @@ DATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FlickVP
 SOURCE = "https://raw.githubusercontent.com/barry-far/V2ray-config/main/Sub1.txt"
 TOKEN = secrets.token_urlsafe(24)
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-state = {"status": "off", "message": ""}
+state = {"status": "off", "message": "", "index": -1}
 procs, servers, lock = [], [], threading.Lock()
 
 def unb64(s):
@@ -123,6 +123,24 @@ def stop():
         p.kill()
         p.wait()
 
+def online():
+    """True only if a real page loads through the tunnel."""
+    for _ in range(2):
+        try:
+            return urlopen("https://www.gstatic.com/generate_204", timeout=7).status == 204
+        except Exception:
+            time.sleep(1)
+    return False
+
+def core(proxy):
+    path = os.path.join(DATA, "config.json")
+    with open(path, "w") as f:
+        json.dump(config(proxy), f)
+    p = spawn([binary("sing-box.exe"), "run", "-c", path], "core.log")
+    time.sleep(3)
+    if p.poll() is not None: raise RuntimeError(tail("core.log"))
+    return online()
+
 def connect(kind, index):
     with lock:
         stop()
@@ -138,14 +156,18 @@ def connect(kind, index):
                     if p.poll() is not None or time.time() > until: raise RuntimeError("WARP: " + tail("warp.log"))
                     time.sleep(.5)
                 proxy = {"type": "socks", "tag": "proxy", "server": "127.0.0.1", "server_port": 1819}
+                if not core(proxy): raise RuntimeError("WARP connected, but no traffic passed.")
             else:
-                proxy = servers[index]["out"]
-            path = os.path.join(DATA, "config.json")
-            with open(path, "w") as f:
-                json.dump(config(proxy), f)
-            p = spawn([binary("sing-box.exe"), "run", "-c", path], "core.log")
-            time.sleep(3)
-            if p.poll() is not None: raise RuntimeError(tail("core.log"))
+                # A public server that answers a ping may still be dead: try the next ones.
+                for i in range(index, min(index + 8, len(servers))):
+                    state["message"] = servers[i]["name"]
+                    if core(servers[i]["out"]):
+                        state.update(index=i, message="")
+                        break
+                    stop()
+                    state["status"] = "busy"
+                else:
+                    raise RuntimeError("None of these servers passed traffic. Get the list again.")
             state["status"] = "on"
         except Exception as e:
             stop()
@@ -197,15 +219,10 @@ def main():
     web = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=web.serve_forever, daemon=True).start()
     url = "http://127.0.0.1:%d/#%s" % (web.server_port, TOKEN)
-    edge = shutil.which("msedge") or next((p for p in (os.path.join(os.environ.get(v, ""),
-        r"Microsoft\Edge\Application\msedge.exe") for v in ("ProgramFiles(x86)", "ProgramFiles")) if os.path.exists(p)), None)
     try:
-        if edge:  # an app window of its own; closing it ends the program
-            subprocess.Popen([edge, "--app=" + url, "--user-data-dir=" + os.path.join(DATA, "window"),
-                              "--window-size=1000,680", "--no-first-run"]).wait()
-        else:
-            webbrowser.open(url)
-            while True: time.sleep(3600)
+        import webview  # its own window, drawn by the WebView2 runtime that ships with Windows
+        webview.create_window("Flick VPN", url, width=1100, height=720, min_size=(420, 640), background_color="#161616")
+        webview.start()
     finally:
         stop()
 
