@@ -24,8 +24,27 @@ class Backdrop(context: Context, private val dark: Boolean) : View(context) {
     private val glow = RadialGradient(0f, 0f, 1f, intArrayOf(
         Color.parseColor(if (dark) "#E6D8FF9A" else "#B36FA81E"), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
     private val matrix = Matrix()
+    private val wash = Paint()
+    private var colors = intArrayOf(0, 0)
+    private var strength = 0f
+
+    /** A soft wash for the connected protocol; an empty list fades it out. */
+    fun tint(to: List<Int>) {
+        if (to.isEmpty()) { on = false; return }
+        on = true
+        val next = intArrayOf(to.first(), to.last())
+        if (!next.contentEquals(colors)) { colors = next; strength = 0f; shade() }
+    }
+    private var on = false
+    private fun shade() {
+        wash.shader = LinearGradient(0f, 0f, width.toFloat(), height.toFloat(), colors[0], colors[1], Shader.TileMode.CLAMP)
+    }
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = shade()
 
     override fun onDraw(c: Canvas) {
+        strength += ((if (on) 1f else 0f) - strength) * .06f
+        wash.alpha = (strength * if (dark) 46 else 34).toInt()
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), wash)
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), grain)
         val t = now()
         val d = resources.displayMetrics.density

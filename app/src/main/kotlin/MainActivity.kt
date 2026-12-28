@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private var statusSub: TextView? = null
     private var power: ImageView? = null
     private var sparks: Sparks? = null
+    private var backdrop: Backdrop? = null
     private var usageText: TextView? = null
     private var usageBar: ProgressBar? = null
     private var usage: Pair<Long, Long>? = null // used, limit (bytes; limit <= 0 is unlimited)
@@ -126,7 +127,7 @@ class MainActivity : Activity() {
         window.navigationBarColor = bg
         if (!dark) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), dp(20)) }
-        setContentView(FrameLayout(this).apply { setBackgroundColor(bg); fitsSystemWindows = true; addView(Backdrop(context, dark), -1, -1)
+        setContentView(FrameLayout(this).apply { setBackgroundColor(bg); fitsSystemWindows = true; backdrop = Backdrop(context, dark).also { addView(it, -1, -1) }
             addView(root, FrameLayout.LayoutParams(minOf(resources.displayMetrics.widthPixels, dp(if (wide) 1100 else 560)), -1, Gravity.CENTER_HORIZONTAL))
             layoutDirection = if (lang() == "fa") View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR })
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
@@ -475,10 +476,14 @@ class MainActivity : Activity() {
             alpha = if (busy) .5f else 1f
         }
         sparks?.active = on || busy
-        glow?.background = if (!on) null else GradientDrawable().apply {
-            gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = dp(190).toFloat()
-            colors = intArrayOf((green and 0xFFFFFF) or 0x55000000, green and 0xFFFFFF)
+        val hues = when {
+            eng == "tor" -> listOf("#8A4FBF")
+            eng == "opera" -> listOf("#FF1B2D")
+            fox -> listOf("#FF7A18", "#7B2FF7")
+            warp -> listOf("#F48120")
+            else -> listOf("#2F6BFF")
         }
+        backdrop?.tint(if (on) hues.map { Color.parseColor(it) } else emptyList())
         pill?.let { p ->
             (p.getChildAt(1) as TextView).text = dc?.let { flag(it.country) } ?: "🌐"
             (p.getChildAt(2) as TextView).text = dc?.let { "${country(it.country)} · ${city(it)}" } ?: tr("Loading servers…")
