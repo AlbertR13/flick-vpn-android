@@ -14,6 +14,9 @@ Region|منطقه|Bölge|Регион|地区
 Bridge|پل (Bridge)|Köprü|Мост|网桥
 None|هیچ|Yok|Нет|无
 Custom bridges (split with ;)|پل‌های دلخواه (با ; جدا کنید)|Özel köprüler (; ile ayırın)|Свои мосты (через ;)|自定义网桥（用 ; 分隔）
+About|درباره ما|Hakkında|О программе|关于
+Project on GitHub|پروژه در گیت‌هاب|GitHub projesi|Проект на GitHub|GitHub 项目
+Get updates|دریافت به‌روزرسانی|Güncellemeleri al|Получить обновления|获取更新
 Settings|تنظیمات|Ayarlar|Настройки|设置
 Back|بازگشت|Geri|Назад|返回
 Cancel|انصراف|İptal|Отмена|取消

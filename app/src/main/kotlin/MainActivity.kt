@@ -391,6 +391,15 @@ class MainActivity : Activity() {
         item(tr("Split tunneling"), "") { chooseMode() }
         choice(tr("Language"), "lang", listOf("", "en", "fa", "tr", "ru", "zh"), listOf(tr("Auto"), "English", "فارسی", "Türkçe", "Русский", "中文"))
         item(tr("Theme"), tr(if (dark) "Dark" else "Light")) { ui.edit().putBoolean("dark", !dark).apply(); recreate() }
+        section(tr("About"))
+        item(tr("Project on GitHub"), "↗") { openLink("https://github.com/AlbertR13/flick-vpn-android") }
+        item(tr("Get updates"), packageManager.getPackageInfo(packageName, 0).versionName ?: "") { openLink("https://github.com/AlbertR13/flick-vpn-android/releases/latest") }
+    }
+
+    private fun openLink(url: String) = try {
+        startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+    } catch (e: android.content.ActivityNotFoundException) {
+        Toast.makeText(this, url, Toast.LENGTH_LONG).show()
     }
 
     private fun showPicker() {
