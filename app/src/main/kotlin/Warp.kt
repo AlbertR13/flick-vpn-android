@@ -23,11 +23,12 @@ object Warp {
         val custom = listOf("scan" to "AETHER_SCAN", "sni" to "AETHER_MASQUE_SNI", "peer" to "AETHER_PEER",
             "mtu" to "AETHER_MASQUE_MTU", "ip" to "AETHER_IP", "noize" to "AETHER_NOIZE")
             .filter { pref(it.first).isNotEmpty() && (it.first != "noize" || h3) }.associate { it.second to pref(it.first) }
-        val p = ProcessBuilder("$libs/libaether.so", "--masque", if (h3) "--h3" else "--h2", "--bind", "127.0.0.1:$PORT")
+        val p = ProcessBuilder("$libs/libaether.so", *(if (ui.getString("warp_mode", "") == "wg") arrayOf("--wg") else arrayOf("--masque", if (h3) "--h3" else "--h2")), "--bind", "127.0.0.1:$PORT")
             .directory(dir).redirectErrorStream(true).apply {
                 environment().putAll(mapOf("NO_COLOR" to "1", "LD_LIBRARY_PATH" to libs, "HOME" to dir.path,
                     "AETHER_QUICK_RECONNECT" to "1", "AETHER_SCAN" to "turbo", "AETHER_MASQUE_MTU" to "1280"))
                 environment().putAll(custom)
+                if (ui.getString("warp_mode", "") == "wg") { environment()["AETHER_PROTOCOL"] = "wg"; environment().remove("AETHER_PEER") }
                 FINGERPRINTS[pref("fp")]?.forEach { environment()[it.substringBefore("=")] = it.substringAfter("=") }
             }.start()
         process = p

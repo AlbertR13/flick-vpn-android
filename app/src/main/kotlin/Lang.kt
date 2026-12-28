@@ -10,6 +10,10 @@ private val table = """
 Firefox account and servers|حساب و سرورهای Firefox|Firefox hesabı ve sunucular|Аккаунт и серверы Firefox
 Suggested names|نام‌های پیشنهادی|Önerilen adlar|Предлагаемые имена
 Choose server|انتخاب سرور|Sunucu seç|Выбрать сервер
+Region|منطقه|Bölge|Регион
+Bridge|پل (Bridge)|Köprü|Мост
+None|هیچ|Yok|Нет
+Custom bridges (split with ;)|پل‌های دلخواه (با ; جدا کنید)|Özel köprüler (; ile ayırın)|Свои мосты (через ;)
 Settings|تنظیمات|Ayarlar|Настройки
 Back|بازگشت|Geri|Назад
 Cancel|انصراف|İptal|Отмена

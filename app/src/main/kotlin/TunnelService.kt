@@ -24,8 +24,9 @@ class TunnelService : VpnService(), PlatformInterface, CommandServerHandler {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val hosts = intent?.getStringArrayExtra("hosts")
         val fox = intent?.getBooleanExtra("fox", false) == true
-        val warp = fox || intent?.getBooleanExtra("warp", false) == true // no Windscribe credentials
-        if (hosts == null && !warp) { Warp.stop(); worker.execute { shutdown() }; return START_NOT_STICKY }
+        val eng = intent?.getStringExtra("eng")
+        val warp = fox || eng != null || intent?.getBooleanExtra("warp", false) == true // no Windscribe credentials
+        if (hosts == null && !warp) { Warp.stop(); Engines.stop(); worker.execute { shutdown() }; return START_NOT_STICKY }
         val creds = if (warp) null else ProxyCreds(intent!!.getStringExtra("user")!!, intent.getStringExtra("pass")!!)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("vpn", "VPN", NotificationManager.IMPORTANCE_LOW))
@@ -41,8 +42,9 @@ class TunnelService : VpnService(), PlatformInterface, CommandServerHandler {
                     server = Libbox.newCommandServer(this, this).also { it.start() }
                 }
                 if (fox) FirefoxCore.start(this)
-                if (warp && !fox) Warp.start(this) { worker.execute { shutdown() } } else Warp.stop()
-                val config = if (warp) buildWarpConfig(if (fox) 10810 else Warp.PORT) else buildConfig(hosts!!.toList(), creds!!)
+                if (eng != null) Engines.start(this, eng) { worker.execute { shutdown() } } else Engines.stop()
+                if (warp && !fox && eng == null) Warp.start(this) { worker.execute { shutdown() } } else Warp.stop()
+                val config = if (warp) buildWarpConfig(if (fox) 10810 else if (eng != null) Engines.PORT else Warp.PORT) else buildConfig(hosts!!.toList(), creds!!)
                 server!!.startOrReloadService(config.toString(), OverrideOptions())
                 report("Connected")
             } catch (e: Exception) { shutdown(); report("Failed: ${e.message}") }
@@ -52,6 +54,7 @@ class TunnelService : VpnService(), PlatformInterface, CommandServerHandler {
 
     private fun shutdown() {
         Warp.stop()
+        Engines.stop()
         runCatching { server?.closeService() }
         runCatching { server?.close() }
         server = null

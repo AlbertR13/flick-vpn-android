@@ -84,8 +84,11 @@ class MainActivity : Activity() {
     private var fox: Boolean
         get() = getSharedPreferences("ui", MODE_PRIVATE).getBoolean("fox", false)
         set(v) { getSharedPreferences("ui", MODE_PRIVATE).edit().putBoolean("fox", v).apply() }
-    private val local get() = warp || fox
-    private fun startWarp() = startForegroundService(Intent(this@MainActivity, TunnelService::class.java).putExtra(if (fox) "fox" else "warp", true))
+    private var eng: String
+        get() = getSharedPreferences("ui", MODE_PRIVATE).getString("eng", "")!!
+        set(v) { getSharedPreferences("ui", MODE_PRIVATE).edit().putString("eng", v).apply() }
+    private val local get() = warp || fox || eng.isNotEmpty()
+    private fun startWarp() = startForegroundService(Intent(this@MainActivity, TunnelService::class.java).apply { if (eng.isNotEmpty()) putExtra("eng", eng) else putExtra(if (fox) "fox" else "warp", true) })
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun rounded(color: Int, radius: Int = 20) =
@@ -232,14 +235,15 @@ class MainActivity : Activity() {
 
         root.addView(LinearLayout(this).apply {
             background = rounded(surface, 24); setPadding(dp(4), dp(4), dp(4), dp(4))
-            val current = if (fox) 2 else if (warp) 1 else 0
-            listOf("Windscribe", "WARP", "Firefox").forEachIndexed { i, name ->
-                addView(label(name, 14f, if (current == i) bg else muted, true).apply {
+            val current = if (eng == "opera") 3 else if (eng == "tor") 4 else if (fox) 2 else if (warp) 1 else 0
+            listOf("Windscribe", "WARP", "Firefox", "Opera", "Tor").forEachIndexed { i, name ->
+                addView(label(name, 12f, if (current == i) bg else muted, true).apply {
                     gravity = Gravity.CENTER; minHeight = dp(40); isFocusable = true
                     if (current == i) background = rounded(ink, 20)
                     setOnClickListener {
                         if (current != i) {
                             stopTunnel(); warp = i == 1; fox = i == 2
+                            eng = if (i == 3) "opera" else if (i == 4) "tor" else ""
                             showServers()
                             if (i == 0 && servers.isEmpty() && store.session != null) load()
                         }
@@ -327,7 +331,7 @@ class MainActivity : Activity() {
             setOnClickListener { onClick() }
         }, params(8))
         fun choice(name: String, key: String, values: List<String>, names: List<String>) {
-            val now = values.indexOf(ui.getString(key, "")).coerceAtLeast(0)
+            val now = values.indexOf(ui.getString(key, values[0])).coerceAtLeast(0)
             item(name, names[now]) {
                 AlertDialog.Builder(this).setTitle(name).setSingleChoiceItems(names.toTypedArray(), now) { d, i ->
                     d.dismiss(); ui.edit().putString(key, values[i]).apply()
@@ -344,6 +348,7 @@ class MainActivity : Activity() {
         item(tr("Accounts"), store.active ?: tr("Sign in")) { if (store.session == null) showLogin() else chooseAccount() }
         if (store.session != null) item(tr("Sign out"), "") { signOut() }
         section("WARP")
+        choice("Aether", "warp_mode", listOf("", "wg"), listOf("MASQUE", "WireGuard"))
         text("SNI", "warp_sni", "openai.com")
         choice(tr("Suggested names"), "warp_sni", listOf("openai.com", "android.chat.openai.com", "chatgpt.com", "grok.com", "nodejs.org", "hubspot.com"),
             listOf("openai.com", "android.chat.openai.com", "chatgpt.com", "grok.com", "nodejs.org", "hubspot.com"))
@@ -358,6 +363,12 @@ class MainActivity : Activity() {
         text("MTU", "warp_mtu", "1280")
         section("Firefox")
         item(tr("Firefox account and servers"), "›") { startActivity(Intent(this, PanelActivity::class.java)) }
+        section("Opera")
+        choice(tr("Region"), "opera_country", listOf("EU", "AS", "AM"), listOf("Europe", "Asia", "Americas"))
+        section("Tor")
+        choice(tr("Bridge"), "tor_bridge", listOf("obfs4", "snowflake", "meek-azure", "none"),
+            listOf("obfs4", "Snowflake", "Meek", tr("None")))
+        text(tr("Custom bridges (split with ;)"), "tor_custom", "")
         section(tr("App"))
         item(tr("Split tunneling"), "") { chooseMode() }
         choice(tr("Language"), "lang", listOf("", "en", "fa", "tr", "ru"), listOf(tr("Auto"), "English", "فارسی", "Türkçe", "Русский"))
@@ -440,6 +451,7 @@ class MainActivity : Activity() {
         statusSub?.text = if (on || busy) dc?.let { "${city(it)}, ${it.country}" } ?: ""
             else tr("Pick a server and connect through Windscribe.")
         if (fox) statusSub?.text = "Firefox VPN"
+        if (eng.isNotEmpty()) statusSub?.text = if (eng == "tor") "Tor" else "Opera VPN"
         if (warp) statusSub?.text = if (busy) tr("Finding a gateway. This can take a minute.") else tr("Cloudflare WARP, no account needed.")
         power?.apply {
             contentDescription = if (on || busy) "Disconnect" else "Connect"
