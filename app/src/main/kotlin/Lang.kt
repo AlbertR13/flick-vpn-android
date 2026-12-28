@@ -17,6 +17,9 @@ Custom bridges (split with ;)|پل‌های دلخواه (با ; جدا کنید
 About|درباره ما|Hakkında|О программе|关于
 Project on GitHub|پروژه در گیت‌هاب|GitHub projesi|Проект на GitHub|GitHub 项目
 Get updates|دریافت به‌روزرسانی|Güncellemeleri al|Получить обновления|获取更新
+Testing servers…|در حال تست سرورها…|Sunucular test ediliyor…|Проверка серверов…|正在测试服务器…
+No server answered.|هیچ سروری پاسخ نداد.|Hiçbir sunucu yanıt vermedi.|Ни один сервер не ответил.|没有服务器响应。
+Subscription link|لینک اشتراک|Abonelik bağlantısı|Ссылка подписки|订阅链接
 Settings|تنظیمات|Ayarlar|Настройки|设置
 Back|بازگشت|Geri|Назад|返回
 Cancel|انصراف|İptal|Отмена|取消

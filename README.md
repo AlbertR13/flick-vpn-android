@@ -8,8 +8,8 @@
 
 ## امکانات
 
-- پنج روش اتصال: Windscribe، WARP ، Firefox VPN، Opera و Tor
-- نمایش حجم مصرفی
+- شش روش اتصال: Windscribe، WARP (موتور Aether)، Firefox VPN، Opera، Tor و V2Ray (کانفیگ‌های عمومی، مرتب بر اساس پینگ)
+- چند حساب Windscribe با جابه‌جایی بین آن‌ها، و نمایش حجم مصرفی
 - سرورهای مورد علاقه، پینگ و جستجو
 - تونل تفکیکی برای برنامه‌ها
 - تنظیمات WARP ‏(SNI، Endpoint، پروتکل، اسکن، MTU) و پل‌های Tor
@@ -41,6 +41,7 @@ Flick VPN به Windscribe، ‏Cloudflare، ‏Mozilla، ‏Opera، پروژه�
 - [arman-vpn-client](https://github.com/armanlife/arman-vpn-client): source of `firefox-core/` (modified: name, icon, links, Android build, tests removed) and the WARP engine setup.
 - [access](https://github.com/acylicide/access): interface inspiration and the Geist font setup.
 - [x-vpn](https://github.com/amirh00sain/x-vpn): idea for combining several protocols.
+- [V2ray-Config](https://github.com/barry-far/V2ray-Config) (public server list) and [v2rayNG](https://github.com/2dust/v2rayNG) (inspiration)
 - [sing-box](https://github.com/SagerNet/sing-box), [Aether](https://github.com/CluvexStudio/Aether), [opera-proxy](https://github.com/Snawoot/opera-proxy), [Tor](https://www.torproject.org/)
 
 ## License

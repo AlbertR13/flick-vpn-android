@@ -90,7 +90,7 @@ class MainActivity : Activity() {
         get() = getSharedPreferences("ui", MODE_PRIVATE).getString("eng", "")!!
         set(v) { getSharedPreferences("ui", MODE_PRIVATE).edit().putString("eng", v).apply() }
     private val local get() = warp || fox || eng.isNotEmpty()
-    private fun startWarp() = startForegroundService(Intent(this@MainActivity, TunnelService::class.java).apply { if (eng.isNotEmpty()) putExtra("eng", eng) else putExtra(if (fox) "fox" else "warp", true) })
+    private fun startWarp() = startForegroundService(Intent(this@MainActivity, TunnelService::class.java).apply { if (eng == "v2ray") putExtra("v2", getSharedPreferences("ui", MODE_PRIVATE).getString("v2_server", null)) else if (eng.isNotEmpty()) putExtra("eng", eng) else putExtra(if (fox) "fox" else "warp", true) })
 
     private val wide get() = resources.configuration.screenWidthDp >= 720
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -239,11 +239,12 @@ class MainActivity : Activity() {
 
         root.addView(LinearLayout(this).apply {
             background = rounded(surface, 24); setPadding(dp(4), dp(4), dp(4), dp(4))
-            val current = if (eng == "opera") 3 else if (eng == "tor") 4 else if (fox) 2 else if (warp) 1 else 0
-            listOf("Windscribe", "WARP", "Firefox", "Opera", "Tor").forEachIndexed { i, name ->
+            val current = if (eng == "v2ray") 5 else if (eng == "opera") 3 else if (eng == "tor") 4 else if (fox) 2 else if (warp) 1 else 0
+            listOf("Windscribe", "WARP", "Firefox", "Opera", "Tor", "V2Ray").forEachIndexed { i, name ->
                 addView(ImageView(context).apply {
                     setImageResource(intArrayOf(R.drawable.p_windscribe, R.drawable.p_warp, R.drawable.p_firefox,
-                        R.drawable.p_opera, R.drawable.p_tor)[i])
+                        R.drawable.p_opera, R.drawable.p_tor, R.drawable.p_v2ray)[i])
+                    if (i == 5 && (current == i || !dark)) setColorFilter(Color.parseColor("#111111"))
                     contentDescription = name; isFocusable = true
                     setPadding(dp(6), dp(9), dp(6), dp(9))
                     alpha = if (current == i) 1f else .55f
@@ -251,7 +252,7 @@ class MainActivity : Activity() {
                     setOnClickListener {
                         if (current != i) {
                             stopTunnel(); warp = i == 1; fox = i == 2
-                            eng = if (i == 3) "opera" else if (i == 4) "tor" else ""
+                            eng = if (i == 3) "opera" else if (i == 4) "tor" else if (i == 5) "v2ray" else ""
                             showServers()
                             if (i == 0 && servers.isEmpty() && store.session != null) load()
                         }
@@ -269,6 +270,7 @@ class MainActivity : Activity() {
             setOnClickListener {
             if (TunnelService.status == "Connected" || TunnelService.status == "Connecting…")
                 startService(Intent(this@MainActivity, TunnelService::class.java))
+            else if (eng == "v2ray" && getSharedPreferences("ui", MODE_PRIVATE).getString("v2_server", null) == null) chooseV2ray()
             else if (local) {
                 val ask = VpnService.prepare(this@MainActivity)
                 if (ask != null) startActivityForResult(ask, 1) else startWarp()
@@ -302,6 +304,10 @@ class MainActivity : Activity() {
             background = rounded(surface, 24); setPadding(dp(20), dp(22), dp(20), dp(22)); isFocusable = true
             setOnClickListener { chooseFoxServer() }
         }, params(12))
+        if (eng == "v2ray") root.addView(label("▶  " + getSharedPreferences("ui", MODE_PRIVATE).getString("v2_name", tr("Choose server")), 16f, ink, true).apply {
+            background = rounded(surface, 24); setPadding(dp(20), dp(22), dp(20), dp(22)); isFocusable = true; maxLines = 1
+            setOnClickListener { chooseV2ray() }
+        }, params(12))
         if (wide) {
             val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
             val others = (0 until root.childCount).map { root.getChildAt(it) }.drop(1).filter { it !== center }
@@ -327,6 +333,20 @@ class MainActivity : Activity() {
             if (count > 0) openPanel("locations")
             else AlertDialog.Builder(this).setMessage(tr("Sign in to your account first."))
                 .setPositiveButton("OK") { _, _ -> openPanel("accounts") }.show()
+        }
+    }
+
+    private fun chooseV2ray() {
+        Toast.makeText(this, tr("Testing servers…"), Toast.LENGTH_LONG).show()
+        val ui = getSharedPreferences("ui", MODE_PRIVATE)
+        background({ V2ray.fetch(ui.getString("v2_url", "")!!.ifEmpty { V2ray.SOURCE }) }) { list ->
+            if (list.isEmpty()) { Toast.makeText(this, tr("No server answered."), Toast.LENGTH_LONG).show(); return@background }
+            val names = list.map { "${it.ping} ms  ·  ${it.name.take(40)}" }
+            AlertDialog.Builder(this).setTitle(tr("Servers")).setItems(names.toTypedArray()) { _, i ->
+                stopTunnel()
+                ui.edit().putString("v2_server", list[i].outbound.toString()).putString("v2_name", names[i]).apply()
+                if (eng == "v2ray") showServers()
+            }.show()
         }
     }
 
@@ -387,6 +407,8 @@ class MainActivity : Activity() {
         choice(tr("Bridge"), "tor_bridge", listOf("snowflake", "obfs4", "meek-azure", "none"),
             listOf("Snowflake", "obfs4", "Meek", tr("None")))
         text(tr("Custom bridges (split with ;)"), "tor_custom", "")
+        section("V2Ray")
+        text(tr("Subscription link"), "v2_url", "")
         section(tr("App"))
         item(tr("Split tunneling"), "") { chooseMode() }
         choice(tr("Language"), "lang", listOf("", "en", "fa", "tr", "ru", "zh"), listOf(tr("Auto"), "English", "فارسی", "Türkçe", "Русский", "中文"))
@@ -478,7 +500,7 @@ class MainActivity : Activity() {
         statusSub?.text = if (on || busy) dc?.let { "${city(it)}, ${it.country}" } ?: ""
             else tr("Pick a server and connect through Windscribe.")
         if (fox) statusSub?.text = "Firefox VPN"
-        if (eng.isNotEmpty()) statusSub?.text = if (eng == "tor") "Tor" else "Opera VPN"
+        if (eng.isNotEmpty()) statusSub?.text = if (eng == "tor") "Tor" else if (eng == "v2ray") "V2Ray" else "Opera VPN"
         if (warp) statusSub?.text = if (busy) tr("Finding a gateway. This can take a minute.") else tr("Cloudflare WARP, no account needed.")
         power?.apply {
             contentDescription = if (on || busy) "Disconnect" else "Connect"
@@ -486,6 +508,7 @@ class MainActivity : Activity() {
         }
         sparks?.active = on || busy
         val hues = when {
+            eng == "v2ray" -> listOf("#FFFFFF")
             eng == "tor" -> listOf("#8A4FBF")
             eng == "opera" -> listOf("#FF1B2D")
             fox -> listOf("#FF7A18", "#7B2FF7")

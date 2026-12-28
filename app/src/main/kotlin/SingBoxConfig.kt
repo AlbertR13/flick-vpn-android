@@ -64,3 +64,6 @@ private fun wrap(outbounds: JSONArray, domains: List<String>): JSONObject {
         "experimental" to obj("cache_file" to obj("enabled" to true, "store_fakeip" to true)),
     )
 }
+
+fun buildV2rayConfig(proxy: JSONObject): JSONObject = wrap(
+    arr(proxy, obj("type" to "direct", "tag" to "direct")), listOf(proxy.getString("server")))
