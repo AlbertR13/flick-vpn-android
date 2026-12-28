@@ -98,7 +98,7 @@ class MainActivity : Activity() {
     private fun params(top: Int = 12, h: Int = -2) = LinearLayout.LayoutParams(-1, if (h > 0) dp(h) else h).apply { topMargin = dp(top) }
     private fun label(text: String, size: Float, color: Int = ink, bold: Boolean = false) =
         TextView(this).apply {
-            this.text = text; textSize = size; textAlignment = View.TEXT_ALIGNMENT_VIEW_START; setPaddingRelative(dp(2), 0, dp(2), 0); setTextColor(color); typeface = if (bold) semibold else regular
+            this.text = text; textSize = size; setPaddingRelative(dp(2), 0, dp(2), 0); setTextColor(color); typeface = if (bold) semibold else regular
         }
     private fun pillButton(text: String, onClick: () -> Unit) = label(text, 16f, bg, true).apply {
         gravity = Gravity.CENTER; background = rounded(ink, 32); isClickable = true; isFocusable = true
@@ -240,9 +240,13 @@ class MainActivity : Activity() {
             background = rounded(surface, 24); setPadding(dp(4), dp(4), dp(4), dp(4))
             val current = if (eng == "opera") 3 else if (eng == "tor") 4 else if (fox) 2 else if (warp) 1 else 0
             listOf("Windscribe", "WARP", "Firefox", "Opera", "Tor").forEachIndexed { i, name ->
-                addView(label(name, 12f, if (current == i) bg else muted, true).apply {
-                    gravity = Gravity.CENTER; minHeight = dp(40); isFocusable = true
-                    if (current == i) background = rounded(ink, 20)
+                addView(ImageView(context).apply {
+                    setImageResource(intArrayOf(R.drawable.p_windscribe, R.drawable.p_warp, R.drawable.p_firefox,
+                        R.drawable.p_opera, R.drawable.p_tor)[i])
+                    contentDescription = name; isFocusable = true
+                    setPadding(dp(6), dp(9), dp(6), dp(9))
+                    alpha = if (current == i) 1f else .55f
+                    if (current == i) background = rounded(if (dark) Color.parseColor("#F2F2F2") else Color.WHITE, 20)
                     setOnClickListener {
                         if (current != i) {
                             stopTunnel(); warp = i == 1; fox = i == 2
@@ -251,7 +255,7 @@ class MainActivity : Activity() {
                             if (i == 0 && servers.isEmpty() && store.session != null) load()
                         }
                     }
-                }, LinearLayout.LayoutParams(0, -2, 1f))
+                }, LinearLayout.LayoutParams(0, dp(48), 1f))
             }
         }, params(4))
         val center = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
@@ -340,7 +344,7 @@ class MainActivity : Activity() {
         fun section(name: String) = list.addView(label(name, 13f, green, true), params(20))
         fun item(name: String, value: String, onClick: () -> Unit) = list.addView(LinearLayout(this).apply {
             background = rounded(surface, 18); setPadding(dp(18), dp(16), dp(18), dp(16)); isFocusable = true
-            addView(label(name, 15f), LinearLayout.LayoutParams(0, -2, 1f)); addView(label(value, 14f, muted))
+            addView(label(name, 15f).apply { textAlignment = View.TEXT_ALIGNMENT_VIEW_START }, LinearLayout.LayoutParams(0, -2, 1f)); addView(label(value, 14f, muted))
             setOnClickListener { onClick() }
         }, params(8))
         fun choice(name: String, key: String, values: List<String>, names: List<String>) {
@@ -468,7 +472,6 @@ class MainActivity : Activity() {
         if (warp) statusSub?.text = if (busy) tr("Finding a gateway. This can take a minute.") else tr("Cloudflare WARP, no account needed.")
         power?.apply {
             contentDescription = if (on || busy) "Disconnect" else "Connect"
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(dp(4), if (on) green else surface) }
             alpha = if (busy) .5f else 1f
         }
         sparks?.active = on || busy
