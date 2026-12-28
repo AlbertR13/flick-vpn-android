@@ -1,0 +1,68 @@
+<!doctype html><meta charset="utf-8"><title>Flick VPN</title><link rel="icon" href="art.png">
+<meta name="viewport" content="width=device-width">
+<style>
+:root{--bg:#161616;--card:#242424;--ink:#f2f2f2;--mute:#8a8a8a}
+.light{--bg:#fff;--card:#efefef;--ink:#111;--mute:#777}
+*{box-sizing:border-box}body{margin:0;height:100vh;overflow:hidden;background:var(--bg);color:var(--ink);font:15px "Segoe UI",Tahoma,sans-serif;display:flex;flex-direction:column}
+#wash,canvas{position:fixed;inset:0;pointer-events:none}#wash{opacity:0;transition:opacity 1.2s}
+header,main{position:relative}header{display:flex;gap:8px;align-items:center;padding:16px 28px;color:var(--mute);font-weight:600}header span{flex:1}
+button,select,input{font:inherit;color:var(--ink);background:var(--card);border:0;border-radius:18px;padding:10px 16px;cursor:pointer}
+:focus-visible{outline:3px solid #ffb300}
+main{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:24px;padding:0 28px 24px;min-height:0}
+section{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;min-height:0;text-align:center}
+#power{width:220px;height:220px;background:none;padding:28px;border-radius:50%;position:relative}#power img{width:100%}
+#power.on::before,#power.on::after{content:"";position:absolute;inset:0;border-radius:50%;border:3px dashed #4ccf98;animation:spin 3s linear infinite}
+#power.on::after{inset:14px;border-width:2px;opacity:.5;animation-direction:reverse}
+#power.busy{opacity:.5}@keyframes spin{to{transform:rotate(360deg)}}
+h1{margin:0;font-size:32px}p{margin:0;color:var(--mute);max-width:420px;overflow-wrap:anywhere}
+nav{display:flex;width:100%;background:var(--card);border-radius:24px;padding:4px}
+nav button{flex:1;background:none;height:48px;padding:8px}nav img{height:100%}nav .sel{background:#f2f2f2;box-shadow:0 1px 4px #0003}
+#v2{width:100%;display:flex;flex-direction:column;gap:8px;min-height:0;flex:1}
+#list{overflow:auto;flex:1;display:flex;flex-direction:column;gap:6px}
+#list button{display:flex;justify-content:space-between;gap:12px;flex:none}#list .sel{outline:2px solid var(--ink)}#list b{color:#4ccf98;font-weight:400}
+input{width:100%;cursor:text}
+@media(max-width:700px){main{grid-template-columns:1fr;overflow:auto}}
+@media(prefers-reduced-motion:reduce){#power::before,#power::after{animation:none!important}}
+</style>
+<div id="wash"></div><canvas id="fx"></canvas>
+<header><span>Flick VPN</span><button id="lang"></button><button id="theme">☼</button></header>
+<main>
+<section><button id="power" aria-label="Connect"><img src="connect.png" alt=""></button><h1 id="title"></h1><p id="sub"></p></section>
+<section>
+<nav><button data-k="v2ray" title="V2Ray"><img src="p_v2ray.png" alt="V2Ray" style="filter:brightness(0)"></button><button data-k="warp" title="WARP"><img src="p_warp.png" alt="WARP"></button></nav>
+<div id="v2"><input id="url" dir="ltr"><button id="test"></button><div id="list"></div></div>
+</section>
+</main>
+<script>
+const T={en:{off:"Not Connected",on:"Protected",busy:"Connecting…",test:"Get and test servers",testing:"Testing servers…",none:"No server answered.",pick:"Get the list, then pick a server.",warp:"Cloudflare WARP, no account needed.",url:"Subscription link (optional)",risk:"Public servers can see your traffic. Avoid them for banking."},
+fa:{off:"متصل نیست",on:"محافظت‌شده",busy:"در حال اتصال…",test:"دریافت و تست سرورها",testing:"در حال تست سرورها…",none:"هیچ سروری پاسخ نداد.",pick:"لیست را بگیرید و یک سرور انتخاب کنید.",warp:"Cloudflare WARP، بدون حساب.",url:"لینک اشتراک (اختیاری)",risk:"سرورهای عمومی می‌توانند ترافیک شما را ببینند. برای بانک استفاده نکنید."}};
+const $=s=>document.querySelector(s),token=location.hash.slice(1),load=(k,d)=>{try{return localStorage[k]||d}catch{return d}},save=(k,v)=>{try{localStorage[k]=v}catch{}};
+let lang=load("lang","fa"),kind=load("kind","v2ray"),index=-1,list=[],state={status:"off",message:""},note="";
+const post=(p,b={})=>fetch(p,{method:"POST",headers:{"X-Token":token},body:JSON.stringify(b)}).then(r=>r.json());
+function draw(){
+ const t=T[lang],s=state.status;document.documentElement.lang=lang;document.body.dir=lang=="fa"?"rtl":"ltr";
+ $("#title").textContent=t[s];$("#sub").textContent=state.message||note||(kind=="warp"?t.warp:index>=0?list[index].name:t.pick);
+ $("#power").className=s;$("#test").textContent=t.test;$("#url").placeholder=t.url;$("#lang").textContent=lang=="fa"?"English":"فارسی";
+ $("#v2").style.visibility=kind=="v2ray"?"visible":"hidden";
+ document.querySelectorAll("nav button").forEach(b=>b.className=b.dataset.k==kind?"sel":"");
+ $("#wash").style.background=kind=="warp"?"#f48120":"#fff";$("#wash").style.opacity=s=="on"?.12:0;
+}
+document.querySelectorAll("nav button").forEach(b=>b.onclick=async()=>{if(kind!=b.dataset.k){await post("/disconnect");kind=b.dataset.k;save("kind",kind);note="";draw()}});
+$("#power").onclick=()=>{if(state.status!="off")return post("/disconnect");if(kind=="v2ray"&&index<0)return $("#test").onclick();note="";post("/connect",{kind,index})};
+$("#test").onclick=async()=>{
+ $("#test").disabled=true;note=T[lang].testing;draw();await post("/disconnect");index=-1;
+ const r=await post("/fetch",{url:$("#url").value.trim()});list=r.servers;$("#list").textContent="";
+ note=list.length?T[lang].risk:r.error||T[lang].none;index=list.length?0:-1;
+ list.forEach((s,i)=>{const b=document.createElement("button"),n=document.createElement("span"),m=document.createElement("b");n.textContent=s.name;m.textContent=s.ping+" ms";m.dir="ltr";b.append(n,m);if(!i)b.className="sel";
+  b.onclick=async()=>{await post("/disconnect");index=i;note="";[...$("#list").children].forEach(c=>c.className=c==b?"sel":"");draw()};$("#list").append(b)});
+ $("#test").disabled=false;draw()};
+$("#lang").onclick=()=>{lang=lang=="fa"?"en":"fa";save("lang",lang);note="";draw()};
+$("#theme").onclick=()=>{save("theme",document.body.classList.toggle("light")?"light":"dark")};
+if(load("theme","dark")=="light")document.body.classList.add("light");
+setInterval(async()=>{try{state=await(await fetch("/state")).json()}catch{}draw()},1000);draw();
+const c=$("#fx"),x=c.getContext("2d"),grain=document.createElement("canvas");grain.width=grain.height=160;
+{const g=grain.getContext("2d");for(let i=0;i<9000;i++){g.fillStyle=Math.random()<.5?"#ffffff0d":"#0000000d";g.fillRect(Math.random()*160,Math.random()*160,1,1)}}
+setInterval(()=>{if(document.hidden)return;c.width=innerWidth;c.height=innerHeight;x.fillStyle=x.createPattern(grain,"repeat");x.fillRect(0,0,c.width,c.height);
+ const t=matchMedia("(prefers-reduced-motion:reduce)").matches?0:performance.now()/1000;x.shadowColor=x.fillStyle="#b4e05a";x.shadowBlur=14;
+ for(let i=1;i<15;i++){x.globalAlpha=.3+.6*Math.abs(Math.sin(t*.9+i));x.beginPath();x.arc(c.width*(.5+.47*Math.sin(t*(.03+i%5*.011)+i*2.4)),c.height*(.5+.47*Math.cos(t*(.025+i%3*.014)+i*1.7)),1.5+i%3,0,7);x.fill()}},50);
+</script>

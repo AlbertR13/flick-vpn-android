@@ -1,0 +1,213 @@
+"""Flick VPN for Windows: a local web interface that drives sing-box and Aether."""
+import base64, json, os, secrets, shutil, socket, subprocess, sys, threading, time, webbrowser
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.request import urlopen
+
+ROOT = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FlickVPN")
+SOURCE = "https://raw.githubusercontent.com/barry-far/V2ray-config/main/Sub1.txt"
+TOKEN = secrets.token_urlsafe(24)
+HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+state = {"status": "off", "message": ""}
+procs, servers, lock = [], [], threading.Lock()
+
+def unb64(s):
+    s = s.strip().replace("-", "+").replace("_", "/")
+    return base64.b64decode(s + "=" * (-len(s) % 4)).decode("utf-8", "replace")
+
+def parse(link):
+    kind = link.split("://")[0]
+    if kind == "vmess":
+        j = json.loads(unb64(link[8:]))
+        out = {"type": "vmess", "server": j["add"], "server_port": int(j["port"]), "uuid": j["id"],
+               "security": "auto", "alter_id": int(j.get("aid") or 0)}
+        q = {"type": j.get("net"), "security": j.get("tls"), "sni": j.get("sni"), "host": j.get("host"),
+             "path": j.get("path"), "serviceName": j.get("path"), "alpn": j.get("alpn"), "fp": j.get("fp")}
+        name = j.get("ps", "VMess")
+    elif kind in ("vless", "trojan"):
+        u = urlsplit(link)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        out = {"type": kind, "server": u.hostname, "server_port": u.port}
+        out["password" if kind == "trojan" else "uuid"] = unquote(u.username)
+        if kind == "trojan": q.setdefault("security", "tls")
+        if q.get("flow"):
+            if q["flow"] != "xtls-rprx-vision": return None
+            out["flow"] = q["flow"]
+        name = unquote(u.fragment) or kind
+    else:
+        return None
+    if q.get("security") in ("tls", "reality"):
+        tls = {"enabled": True, "server_name": q.get("sni") or q.get("host") or out["server"]}
+        if q.get("allowInsecure") == "1": tls["insecure"] = True
+        if q.get("alpn"): tls["alpn"] = q["alpn"].split(",")
+        fp = q.get("fp") or ("chrome" if q["security"] == "reality" else "")
+        if fp in ("chrome", "firefox", "safari", "edge", "ios", "android", "random"):
+            tls["utls"] = {"enabled": True, "fingerprint": fp}
+        if q["security"] == "reality":
+            if len(q.get("pbk", "")) != 43: return None
+            tls["reality"] = {"enabled": True, "public_key": q["pbk"], "short_id": q.get("sid", "")}
+        out["tls"] = tls
+    net, path, host = q.get("type") or "tcp", q.get("path") or "/", q.get("host") or ""
+    if net == "ws":
+        out["transport"] = {"type": "ws", "path": path.split("?ed=")[0]}
+        if host: out["transport"]["headers"] = {"Host": host}
+    elif net == "grpc":
+        out["transport"] = {"type": "grpc", "service_name": q.get("serviceName") or ""}
+    elif net == "httpupgrade":
+        out["transport"] = {"type": "httpupgrade", "path": path, "host": host}
+    elif net not in ("tcp", "raw") or q.get("headerType") == "http":
+        return None
+    out["tag"] = "proxy"
+    return {"name": name[:48], "out": out, "ping": -1}
+
+def ping(s):
+    try:
+        start = time.monotonic()
+        socket.create_connection((s["out"]["server"], s["out"]["server_port"]), 2.5).close()
+        s["ping"] = int((time.monotonic() - start) * 1000)
+    except (OSError, ValueError):
+        pass
+    return s
+
+def fetch(url):
+    text = urlopen(url or SOURCE, timeout=20).read().decode("utf-8", "replace")
+    if "://" not in text: text = unb64(text)
+    found = []
+    for line in text.splitlines():
+        try:
+            s = parse(line.strip())
+            if s: found.append(s)
+        except Exception:
+            pass  # a broken public link is skipped
+    with ThreadPoolExecutor(32) as pool:
+        tested = list(pool.map(ping, found[:250]))
+    servers[:] = sorted((s for s in tested if s["ping"] >= 0), key=lambda s: s["ping"])
+    return [{"name": s["name"], "ping": s["ping"]} for s in servers]
+
+def config(proxy):
+    return {
+        "log": {"level": "warn"},
+        "dns": {"servers": [{"type": "https", "tag": "remote", "server": "1.1.1.1", "detour": "proxy"},
+                            {"type": "local", "tag": "local"}], "final": "remote"},
+        "inbounds": [{"type": "tun", "tag": "tun", "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
+                      "auto_route": True, "strict_route": True, "stack": "mixed"}],
+        "outbounds": [proxy, {"type": "direct", "tag": "direct"}],
+        "route": {"auto_detect_interface": True, "default_domain_resolver": "local", "final": "proxy",
+                  "rules": [{"process_name": ["aether.exe"], "outbound": "direct"}, {"action": "sniff"},
+                            {"protocol": "dns", "action": "hijack-dns"},
+                            {"ip_is_private": True, "outbound": "direct"}]},
+    }
+
+def binary(name):
+    path = os.path.join(ROOT, "bin", name)
+    if not os.path.exists(path): raise RuntimeError(name + " is missing from this build")
+    return path
+
+def spawn(args, log, **extra):
+    with open(os.path.join(DATA, log), "wb") as f:
+        p = subprocess.Popen(args, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             creationflags=HIDDEN, cwd=DATA, **extra)
+    procs.append(p)
+    return p
+
+def tail(log):
+    with open(os.path.join(DATA, log), "rb") as f:
+        return f.read()[-300:].decode("utf-8", "replace")
+
+def stop():
+    state.update(status="off", message="")
+    while procs:
+        p = procs.pop()
+        p.kill()
+        p.wait()
+
+def connect(kind, index):
+    with lock:
+        stop()
+        state["status"] = "busy"
+        try:
+            if kind == "warp":
+                env = dict(os.environ, NO_COLOR="1", AETHER_SCAN="turbo", AETHER_QUICK_RECONNECT="1",
+                           AETHER_MASQUE_SNI="openai.com", AETHER_PEER="162.159.198.2:443",
+                           AETHER_MASQUE_MTU="1280")
+                p = spawn([binary("aether.exe"), "--masque", "--h2", "--bind", "127.0.0.1:1819"], "warp.log", env=env)
+                until = time.time() + 120
+                while "socks5 server listening" not in open(os.path.join(DATA, "warp.log"), errors="replace").read():
+                    if p.poll() is not None or time.time() > until: raise RuntimeError("WARP: " + tail("warp.log"))
+                    time.sleep(.5)
+                proxy = {"type": "socks", "tag": "proxy", "server": "127.0.0.1", "server_port": 1819}
+            else:
+                proxy = servers[index]["out"]
+            path = os.path.join(DATA, "config.json")
+            with open(path, "w") as f:
+                json.dump(config(proxy), f)
+            p = spawn([binary("sing-box.exe"), "run", "-c", path], "core.log")
+            time.sleep(3)
+            if p.poll() is not None: raise RuntimeError(tail("core.log"))
+            state["status"] = "on"
+        except Exception as e:
+            stop()
+            state["message"] = str(e)
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+
+    def reply(self, body, kind="application/json"):
+        if kind == "application/json": body = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def local(self):
+        return self.headers.get("Host") == "127.0.0.1:%d" % self.server.server_port
+
+    def do_GET(self):
+        if not self.local(): return self.send_error(403)
+        name = urlsplit(self.path).path.strip("/") or "index.html"
+        if name == "state":
+            if state["status"] == "on" and any(p.poll() is not None for p in procs):
+                stop()
+                state["message"] = "The connection engine stopped."
+            return self.reply(state)
+        types = {"index.html": "text/html; charset=utf-8", "connect.png": "image/png",
+                 "p_warp.png": "image/png", "p_v2ray.png": "image/png", "art.png": "image/png"}
+        if name not in types: return self.send_error(404)
+        with open(os.path.join(ROOT, "ui", name), "rb") as f:
+            self.reply(f.read(), types[name])
+
+    def do_POST(self):
+        # Only the page this program opened knows the token.
+        if not self.local() or self.headers.get("X-Token") != TOKEN: return self.send_error(403)
+        data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if self.path == "/fetch":
+            try: return self.reply({"servers": fetch(data.get("url"))})
+            except Exception as e: return self.reply({"servers": [], "error": str(e)})
+        if self.path == "/connect":
+            threading.Thread(target=connect, args=(data["kind"], data.get("index", 0)), daemon=True).start()
+        elif self.path == "/disconnect":
+            stop()
+        self.reply({})
+
+def main():
+    os.makedirs(DATA, exist_ok=True)
+    web = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=web.serve_forever, daemon=True).start()
+    url = "http://127.0.0.1:%d/#%s" % (web.server_port, TOKEN)
+    edge = shutil.which("msedge") or next((p for p in (os.path.join(os.environ.get(v, ""),
+        r"Microsoft\Edge\Application\msedge.exe") for v in ("ProgramFiles(x86)", "ProgramFiles")) if os.path.exists(p)), None)
+    try:
+        if edge:  # an app window of its own; closing it ends the program
+            subprocess.Popen([edge, "--app=" + url, "--user-data-dir=" + os.path.join(DATA, "window"),
+                              "--window-size=1000,680", "--no-first-run"]).wait()
+        else:
+            webbrowser.open(url)
+            while True: time.sleep(3600)
+    finally:
+        stop()
+
+if __name__ == "__main__":
+    main()

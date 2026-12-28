@@ -1,0 +1,29 @@
+name: Build Windows
+on:
+  workflow_dispatch:
+  push:
+    paths: ["pc/**", ".github/workflows/windows.yml"]
+jobs:
+  exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Engines
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p pc/bin
+          curl -fsSL -o sb.zip https://github.com/SagerNet/sing-box/releases/download/v1.14.4/sing-box-1.14.4-windows-amd64.zip
+          curl -fsSL -o ae.zip https://github.com/arman-org/Aether/releases/download/arman-v2.4.0-1/aether-windows-x86_64.zip
+          echo "d42beba0c14684b469ddb55dd7d79ec4b4dd93de6ad07f8120b5fc2565c881db  ae.zip" | sha256sum -c -
+          unzip -q sb.zip -d sb && unzip -q ae.zip -d ae
+          find sb -type f \( -name sing-box.exe -o -name "*.dll" \) -exec cp {} pc/bin/ \;
+          find ae -type f \( -name aether.exe -o -name "*.dll" \) -exec cp {} pc/bin/ \;
+      - name: Build
+        run: |
+          pip install pyinstaller==6.11.1
+          pyinstaller --onefile --noconsole --uac-admin --name FlickVPN --add-data "pc/ui;ui" --add-data "pc/bin;bin" pc/flick.py
+      - uses: actions/upload-artifact@v4
+        with: { name: flickvpn-windows, path: dist/FlickVPN.exe }
