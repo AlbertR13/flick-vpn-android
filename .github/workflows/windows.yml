@@ -18,7 +18,7 @@ jobs:
           curl -fsSL -o sb.zip https://github.com/SagerNet/sing-box/releases/download/v1.14.4/sing-box-1.14.4-windows-amd64.zip
           curl -fsSL -o ae.zip https://github.com/arman-org/Aether/releases/download/arman-v2.4.0-1/aether-windows-x86_64.zip
           echo "d42beba0c14684b469ddb55dd7d79ec4b4dd93de6ad07f8120b5fc2565c881db  ae.zip" | sha256sum -c -
-          unzip -q sb.zip -d sb && unzip -q ae.zip -d ae
+          python -m zipfile -e sb.zip sb && python -m zipfile -e ae.zip ae
           find sb -type f \( -name sing-box.exe -o -name "*.dll" \) -exec cp {} pc/bin/ \;
           find ae -type f \( -name aether.exe -o -name "*.dll" \) -exec cp {} pc/bin/ \;
       - name: Build
