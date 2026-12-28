@@ -29,7 +29,7 @@ object FirefoxCore {
     @Synchronized fun start(context: Context) {
         if (process?.isAlive != true) {
             val bin = File(context.applicationInfo.nativeLibraryDir, "libfirefox.so")
-            require(bin.exists()) { "Firefox VPN is not included in this build (arm64 only)." }
+            require(bin.exists()) { "Firefox VPN is not included in this build for this processor." }
             val dir = File(context.filesDir, "firefox").apply { mkdirs() }
             // Its standard input stays open: the core stops when it closes.
             process = ProcessBuilder(bin.path, "-app", "-data-dir", dir.path)
@@ -49,7 +49,13 @@ class PanelActivity : Activity() {
         super.onCreate(b)
         val web = WebView(this).apply {
             settings.javaScriptEnabled = true; settings.domStorageEnabled = true
-            webViewClient = WebViewClient(); fitsSystemWindows = true
+            fitsSystemWindows = true
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(v: WebView, url: String) {
+                    val page = intent.getStringExtra("view") ?: return
+                    v.postDelayed({ v.evaluateJavascript("document.querySelector('[data-view=" + page + "].nav-item').click()", null) }, 700)
+                }
+            }
         }
         setContentView(web)
         thread {

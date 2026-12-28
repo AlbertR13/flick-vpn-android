@@ -5,6 +5,8 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
+  <uses-feature android:name="android.software.leanback" android:required="false"/>
+  <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
   <queries>
     <intent>
       <action android:name="android.intent.action.MAIN"/>
@@ -12,7 +14,7 @@
     </intent>
   </queries>
 
-  <application android:usesCleartextTraffic="true"
+  <application android:supportsRtl="true" android:banner="@drawable/banner" android:usesCleartextTraffic="true"
       android:label="Flick VPN"
       android:icon="@drawable/logo"
       android:allowBackup="false"
@@ -22,6 +24,7 @@
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
+        <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
       </intent-filter>
     </activity>
 

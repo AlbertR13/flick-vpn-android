@@ -56,6 +56,7 @@ class MainActivity : Activity() {
     private var statusText: TextView? = null
     private var statusSub: TextView? = null
     private var power: ImageView? = null
+    private var sparks: Sparks? = null
     private var usageText: TextView? = null
     private var usageBar: ProgressBar? = null
     private var usage: Pair<Long, Long>? = null // used, limit (bytes; limit <= 0 is unlimited)
@@ -90,13 +91,14 @@ class MainActivity : Activity() {
     private val local get() = warp || fox || eng.isNotEmpty()
     private fun startWarp() = startForegroundService(Intent(this@MainActivity, TunnelService::class.java).apply { if (eng.isNotEmpty()) putExtra("eng", eng) else putExtra(if (fox) "fox" else "warp", true) })
 
+    private val wide get() = resources.configuration.screenWidthDp >= 720
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun rounded(color: Int, radius: Int = 20) =
         GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
     private fun params(top: Int = 12, h: Int = -2) = LinearLayout.LayoutParams(-1, if (h > 0) dp(h) else h).apply { topMargin = dp(top) }
     private fun label(text: String, size: Float, color: Int = ink, bold: Boolean = false) =
         TextView(this).apply {
-            this.text = text; textSize = size; setTextColor(color); typeface = if (bold) semibold else regular
+            this.text = text; textSize = size; textAlignment = View.TEXT_ALIGNMENT_VIEW_START; setPaddingRelative(dp(2), 0, dp(2), 0); setTextColor(color); typeface = if (bold) semibold else regular
         }
     private fun pillButton(text: String, onClick: () -> Unit) = label(text, 16f, bg, true).apply {
         gravity = Gravity.CENTER; background = rounded(ink, 32); isClickable = true; isFocusable = true
@@ -124,7 +126,8 @@ class MainActivity : Activity() {
         window.navigationBarColor = bg
         if (!dark) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(8), dp(24), dp(20)) }
-        setContentView(FrameLayout(this).apply { setBackgroundColor(bg); fitsSystemWindows = true; addView(root, FrameLayout.LayoutParams(minOf(resources.displayMetrics.widthPixels, dp(560)), -1, Gravity.CENTER_HORIZONTAL))
+        setContentView(FrameLayout(this).apply { setBackgroundColor(bg); fitsSystemWindows = true; addView(Backdrop(context, dark), -1, -1)
+            addView(root, FrameLayout.LayoutParams(minOf(resources.displayMetrics.widthPixels, dp(if (wide) 1100 else 560)), -1, Gravity.CENTER_HORIZONTAL))
             layoutDirection = if (lang() == "fa") View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR })
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
         showServers(); if (store.session != null) load()
@@ -255,7 +258,8 @@ class MainActivity : Activity() {
         statusText = label("", 34f, bold = true).apply { gravity = Gravity.CENTER }.also { center.addView(it) }
         statusSub = label("", 14f, muted).apply { gravity = Gravity.CENTER }.also { center.addView(it, params()) }
         power = ImageView(this).apply {
-            setImageResource(R.drawable.bolt); setPadding(dp(38), dp(38), dp(38), dp(38))
+            setImageResource(R.drawable.connect); setPadding(dp(5), dp(5), dp(5), dp(5))
+            setOnFocusChangeListener { v, has -> v.animate().scaleX(if (has) 1.1f else 1f).scaleY(if (has) 1.1f else 1f) }
             isFocusable = true
             setOnClickListener {
             if (TunnelService.status == "Connected" || TunnelService.status == "Connecting…")
@@ -282,33 +286,42 @@ class MainActivity : Activity() {
         showUsage()
         // Order: connect button, server, status.
         center.removeAllViews()
-        center.addView(power, LinearLayout.LayoutParams(dp(148), dp(148)))
+        center.addView(FrameLayout(this).apply {
+            sparks = Sparks(context, green).also { addView(it, -1, -1) }
+            addView(power, FrameLayout.LayoutParams(dp(160), dp(160), Gravity.CENTER))
+        }, LinearLayout.LayoutParams(dp(240), dp(240)))
         center.addView(statusText, params(24))
         center.addView(statusSub, params(4))
         if (local) for (v in listOfNotNull(pill, usageText, usageBar)) v.visibility = View.GONE
-        if (fox) root.addView(label("▶  " + getSharedPreferences("ui", MODE_PRIVATE).getString("fox_name", tr("Choose server")), 17f, ink, true).apply {
+        if (fox) root.addView(label("▶  " + tr("Choose server"), 17f, ink, true).apply {
             background = rounded(surface, 24); setPadding(dp(20), dp(22), dp(20), dp(22)); isFocusable = true
             setOnClickListener { chooseFoxServer() }
         }, params(12))
+        if (wide) {
+            val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL }
+            val others = (0 until root.childCount).map { root.getChildAt(it) }.drop(1).filter { it !== center }
+            for (v in others) { root.removeView(v); side.addView(v, v.layoutParams) }
+            root.removeView(center)
+            root.addView(LinearLayout(this).apply {
+                addView(center, LinearLayout.LayoutParams(0, -1, 1f))
+                addView(side, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dp(32) })
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        renderStatus(TunnelService.status)
         renderStatus(TunnelService.status)
     }
+
+    private fun openPanel(view: String) = startActivity(Intent(this, PanelActivity::class.java).putExtra("view", view))
 
     private fun chooseFoxServer() {
         Toast.makeText(this, tr("Loading servers…"), Toast.LENGTH_SHORT).show()
         background({
             FirefoxCore.start(this)
-            val a = org.json.JSONObject(FirefoxCore.api("/api/locations")).optJSONArray("locations")
-            (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }
-        }) { list ->
-            // No list usually means no account yet: the panel is where one signs in.
-            if (list.isEmpty()) { startActivity(Intent(this, PanelActivity::class.java)); return@background }
-            val names = list.map { flag(it.getString("code")) + "  " + it.getString("name") }
-            AlertDialog.Builder(this).setTitle(tr("Servers")).setItems(names.toTypedArray()) { _, i ->
-                background({ FirefoxCore.api("/api/location", org.json.JSONObject().put("country", list[i].getString("code")).toString()) }) {
-                    getSharedPreferences("ui", MODE_PRIVATE).edit().putString("fox_name", names[i]).apply()
-                    if (fox) showServers()
-                }
-            }.show()
+            runCatching { org.json.JSONObject(FirefoxCore.api("/api/locations")).getJSONArray("locations").length() }.getOrDefault(0)
+        }) { count ->
+            if (count > 0) openPanel("locations")
+            else AlertDialog.Builder(this).setMessage(tr("Sign in to your account first."))
+                .setPositiveButton("OK") { _, _ -> openPanel("accounts") }.show()
         }
     }
 
@@ -366,12 +379,12 @@ class MainActivity : Activity() {
         section("Opera")
         choice(tr("Region"), "opera_country", listOf("EU", "AS", "AM"), listOf("Europe", "Asia", "Americas"))
         section("Tor")
-        choice(tr("Bridge"), "tor_bridge", listOf("obfs4", "snowflake", "meek-azure", "none"),
-            listOf("obfs4", "Snowflake", "Meek", tr("None")))
+        choice(tr("Bridge"), "tor_bridge", listOf("snowflake", "obfs4", "meek-azure", "none"),
+            listOf("Snowflake", "obfs4", "Meek", tr("None")))
         text(tr("Custom bridges (split with ;)"), "tor_custom", "")
         section(tr("App"))
         item(tr("Split tunneling"), "") { chooseMode() }
-        choice(tr("Language"), "lang", listOf("", "en", "fa", "tr", "ru"), listOf(tr("Auto"), "English", "فارسی", "Türkçe", "Русский"))
+        choice(tr("Language"), "lang", listOf("", "en", "fa", "tr", "ru", "zh"), listOf(tr("Auto"), "English", "فارسی", "Türkçe", "Русский", "中文"))
         item(tr("Theme"), tr(if (dark) "Dark" else "Light")) { ui.edit().putBoolean("dark", !dark).apply(); recreate() }
     }
 
@@ -390,7 +403,7 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: Editable?) {}
         })
         root.addView(search, params(4))
-        val wheel = Wheel(this, surface, muted, ink).apply { adapter = this@MainActivity.adapter }
+        val wheel = Wheel(this, surface, muted, ink).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; adapter = this@MainActivity.adapter }
         wheel.setOnItemClickListener { _, _, i, _ ->
             val (name, list) = rows[i - wheel.headerViewsCount]
             if (openCountry == null && query.isEmpty() && !name.startsWith("★")) { openCountry = name; refresh(); wheel.setSelection(0) }
@@ -455,10 +468,10 @@ class MainActivity : Activity() {
         if (warp) statusSub?.text = if (busy) tr("Finding a gateway. This can take a minute.") else tr("Cloudflare WARP, no account needed.")
         power?.apply {
             contentDescription = if (on || busy) "Disconnect" else "Connect"
-            imageTintList = ColorStateList.valueOf(if (on) Color.WHITE else ink)
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (on) green else surface) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(dp(4), if (on) green else surface) }
             alpha = if (busy) .5f else 1f
         }
+        sparks?.active = on || busy
         glow?.background = if (!on) null else GradientDrawable().apply {
             gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = dp(190).toFloat()
             colors = intArrayOf((green and 0xFFFFFF) or 0x55000000, green and 0xFFFFFF)

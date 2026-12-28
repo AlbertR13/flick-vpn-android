@@ -19,7 +19,7 @@ object Engines {
         val ui = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
         val tor = name == "tor"
         val bin = File(libs, if (tor) "libtor.so" else "libopera.so")
-        require(bin.exists()) { "This protocol is not included in this build (arm64 only)." }
+        require(bin.exists()) { "This protocol is not included in this build for this processor." }
         val command = if (tor) listOf(bin.path, "-f", torrc(context, dir, libs).path)
             else listOf(bin.path, "-bind-address", "127.0.0.1:$PORT", "-socks-mode",
                 "-country", ui.getString("opera_country", "EU")!!)
@@ -50,7 +50,7 @@ object Engines {
 
     private fun torrc(context: Context, dir: File, libs: String): File {
         val ui = context.getSharedPreferences("ui", Context.MODE_PRIVATE)
-        val type = ui.getString("tor_bridge", "obfs4")!!
+        val type = ui.getString("tor_bridge", "snowflake")!!
         var bridges = ui.getString("tor_custom", "")!!.split(";").map { it.trim() }.filter { it.isNotEmpty() }
         if (bridges.isEmpty() && type != "none") {
             // The bridges that Tor Browser ships with.

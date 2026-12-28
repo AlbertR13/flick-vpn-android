@@ -47,30 +47,46 @@ jobs:
       - name: Firefox VPN core
         continue-on-error: true
         run: |
-          mkdir -p app/src/main/jniLibs/arm64-v8a
+          set -euo pipefail
+          ndk="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          out=$PWD/app/src/main/jniLibs
+          mkdir -p $out/arm64-v8a $out/armeabi-v7a
           cd firefox-core
           GOWORK=off GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" \
-            -o ../app/src/main/jniLibs/arm64-v8a/libfirefox.so ./cmd/arman-vpn-core
+            -o $out/arm64-v8a/libfirefox.so ./cmd/arman-vpn-core
+          GOWORK=off GOOS=android GOARCH=arm GOARM=7 CGO_ENABLED=1 CC=$ndk/armv7a-linux-androideabi26-clang \
+            go build -trimpath -ldflags="-s -w" -o $out/armeabi-v7a/libfirefox.so ./cmd/arman-vpn-core
       - name: Opera proxy
         continue-on-error: true
         run: |
-          GOOS=android GOARCH=arm64 CGO_ENABLED=0 go install -trimpath github.com/Snawoot/opera-proxy@v1.15.0
-          mkdir -p app/src/main/jniLibs/arm64-v8a
-          cp "$(go env GOPATH)/bin/android_arm64/opera-proxy" app/src/main/jniLibs/arm64-v8a/libopera.so
+          set -euo pipefail
+          ndk="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          out=$PWD/app/src/main/jniLibs
+          mkdir -p $out/arm64-v8a $out/armeabi-v7a
+          pkg=github.com/Snawoot/opera-proxy@v1.15.0
+          GOOS=android GOARCH=arm64 CGO_ENABLED=0 go install -trimpath $pkg
+          cp "$(go env GOPATH)/bin/android_arm64/opera-proxy" $out/arm64-v8a/libopera.so
+          GOOS=android GOARCH=arm GOARM=7 CGO_ENABLED=1 CC=$ndk/armv7a-linux-androideabi26-clang go install -trimpath $pkg
+          cp "$(go env GOPATH)/bin/android_arm/opera-proxy" $out/armeabi-v7a/libopera.so
       - name: Tor
         continue-on-error: true
         run: |
           set -euo pipefail
           v=16.0.4
-          f=tor-expert-bundle-android-aarch64-$v.tar.gz
-          for base in https://dist.torproject.org/torbrowser/$v https://archive.torproject.org/tor-package-archive/torbrowser/$v; do
-            curl -fsSL -o $f $base/$f && curl -fsSL -o sums.txt $base/sha256sums-signed-build.txt && break
+          mkdir -p app/src/main/assets
+          for pair in aarch64:arm64-v8a armv7:armeabi-v7a; do
+            f=tor-expert-bundle-android-${pair%:*}-$v.tar.gz
+            for base in https://dist.torproject.org/torbrowser/$v https://archive.torproject.org/tor-package-archive/torbrowser/$v; do
+              curl -fsSL -o $f $base/$f && curl -fsSL -o sums.txt $base/sha256sums-signed-build.txt && break
+            done
+            if [ ! -f $f ]; then echo "::warning::No Tor bundle for ${pair%:*}"; continue; fi
+            grep " $f$" sums.txt | sha256sum -c -
+            out=app/src/main/jniLibs/${pair#*:}
+            rm -rf tb && mkdir -p tb $out && tar -xzf $f -C tb
+            cp tb/tor/libTor.so $out/libtor.so
+            cp tb/tor/pluggable_transports/lyrebird $out/liblyrebird.so
+            cp tb/tor/pluggable_transports/pt_config.json app/src/main/assets/
           done
-          grep " $f$" sums.txt | sha256sum -c -
-          mkdir -p tb app/src/main/jniLibs/arm64-v8a app/src/main/assets && tar -xzf $f -C tb
-          cp tb/tor/libTor.so app/src/main/jniLibs/arm64-v8a/libtor.so
-          cp tb/tor/pluggable_transports/lyrebird app/src/main/jniLibs/arm64-v8a/liblyrebird.so
-          cp tb/tor/pluggable_transports/pt_config.json app/src/main/assets/
       - name: WARP engine
         run: |
           set -euo pipefail
