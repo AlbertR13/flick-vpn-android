@@ -8,8 +8,8 @@
 
 ## امکانات
 
-- پنج روش اتصال: Windscribe، WARP (موتور Aether)، Firefox VPN، Opera و Tor
-- چند حساب Windscribe با جابه‌جایی بین آن‌ها، و نمایش حجم مصرفی
+- پنج روش اتصال: Windscribe، WARP ، Firefox VPN، Opera و Tor
+- نمایش حجم مصرفی
 - سرورهای مورد علاقه، پینگ و جستجو
 - تونل تفکیکی برای برنامه‌ها
 - تنظیمات WARP ‏(SNI، Endpoint، پروتکل، اسکن، MTU) و پل‌های Tor
