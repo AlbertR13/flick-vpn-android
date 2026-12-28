@@ -26,6 +26,16 @@ object FirefoxCore {
         return c.inputStream.bufferedReader().readText()
     }
 
+    fun turnOn() {
+        val count = runCatching { org.json.JSONObject(api("/api/locations")).getJSONArray("locations").length() }.getOrDefault(0)
+        check(count > 0) { "Sign in to your Firefox account first." }
+        api("/api/power", """{"on":true}""")
+    }
+
+    fun turnOff() {
+        if (process?.isAlive == true) runCatching { api("/api/power", """{"on":false}""") }
+    }
+
     @Synchronized fun start(context: Context) {
         if (process?.isAlive != true) {
             val bin = File(context.applicationInfo.nativeLibraryDir, "libfirefox.so")

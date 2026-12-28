@@ -42,7 +42,7 @@ class TunnelService : VpnService(), PlatformInterface, CommandServerHandler {
                     })
                     server = Libbox.newCommandServer(this, this).also { it.start() }
                 }
-                if (fox) FirefoxCore.start(this)
+                if (fox) { FirefoxCore.start(this); FirefoxCore.turnOn() } else FirefoxCore.turnOff()
                 if (eng != null) Engines.start(this, eng) { worker.execute { shutdown() } } else Engines.stop()
                 if (warp && !fox && eng == null && v2 == null) Warp.start(this) { worker.execute { shutdown() } } else Warp.stop()
                 val config = if (v2 != null) buildV2rayConfig(org.json.JSONObject(v2)) else if (warp) buildWarpConfig(if (fox) 10810 else if (eng != null) Engines.PORT else Warp.PORT) else buildConfig(hosts!!.toList(), creds!!)
@@ -56,6 +56,7 @@ class TunnelService : VpnService(), PlatformInterface, CommandServerHandler {
     private fun shutdown() {
         Warp.stop()
         Engines.stop()
+        FirefoxCore.turnOff()
         runCatching { server?.closeService() }
         runCatching { server?.close() }
         server = null

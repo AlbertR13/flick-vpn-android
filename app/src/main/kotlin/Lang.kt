@@ -20,6 +20,7 @@ Get updates|دریافت به‌روزرسانی|Güncellemeleri al|Получи
 Testing servers…|در حال تست سرورها…|Sunucular test ediliyor…|Проверка серверов…|正在测试服务器…
 No server answered.|هیچ سروری پاسخ نداد.|Hiçbir sunucu yanıt vermedi.|Ни один сервер не ответил.|没有服务器响应。
 Subscription link|لینک اشتراک|Abonelik bağlantısı|Ссылка подписки|订阅链接
+Sign in to your Firefox account first.|ابتدا وارد حساب Firefox شوید.|Önce Firefox hesabınıza giriş yapın.|Сначала войдите в аккаунт Firefox.|请先登录 Firefox 账户。
 Settings|تنظیمات|Ayarlar|Настройки|设置
 Back|بازگشت|Geri|Назад|返回
 Cancel|انصراف|İptal|Отмена|取消

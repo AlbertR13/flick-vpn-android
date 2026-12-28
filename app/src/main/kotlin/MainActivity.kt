@@ -93,6 +93,9 @@ class MainActivity : Activity() {
     private fun startWarp() = startForegroundService(Intent(this@MainActivity, TunnelService::class.java).apply { if (eng == "v2ray") putExtra("v2", getSharedPreferences("ui", MODE_PRIVATE).getString("v2_server", null)) else if (eng.isNotEmpty()) putExtra("eng", eng) else putExtra(if (fox) "fox" else "warp", true) })
 
     private val wide get() = resources.configuration.screenWidthDp >= 720
+    private fun focusRing() = GradientDrawable().apply {
+        cornerRadius = dp(20).toFloat(); setStroke(dp(3), Color.parseColor("#FFB300"))
+    }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun rounded(color: Int, radius: Int = 20) =
         GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
@@ -120,6 +123,10 @@ class MainActivity : Activity() {
         setTheme(if (dark) android.R.style.Theme_DeviceDefault_NoActionBar else android.R.style.Theme_DeviceDefault_Light_NoActionBar)
         super.onCreate(b)
         store = Store(this)
+        window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { old, now ->
+            old?.foreground = null
+            if (now !is ListView) now?.foreground = focusRing()
+        }
         fun c(d: String, l: String) = Color.parseColor(if (dark) d else l)
         bg = c("#161616", "#FFFFFF"); surface = c("#242424", "#EFEFEF")
         ink = c("#F2F2F2", "#111111"); muted = c("#8A8A8A", "#808080")
@@ -322,9 +329,63 @@ class MainActivity : Activity() {
         renderStatus(TunnelService.status)
     }
 
+    private val tv get() = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)
+
+    private fun ask(title: String, hints: List<Pair<String, Int>>, done: (List<String>) -> Unit) {
+        val inputs = hints.map { (h, type) -> EditText(this).apply { hint = h; inputType = type } }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), 0) }
+        inputs.forEach { box.addView(it) }
+        AlertDialog.Builder(this).setTitle(title).setView(box)
+            .setPositiveButton("OK") { _, _ -> done(inputs.map { it.text.toString().trim() }) }
+            .setNegativeButton(tr("Cancel"), null).show()
+    }
+
+    private val secret = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+
+    private fun foxSignIn() = ask("Firefox", listOf(
+        "Email" to (InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS), tr("Password") to secret)) { v ->
+        val body = org.json.JSONObject().put("email", v[0]).put("password", v[1]).toString()
+        background({ FirefoxCore.start(this); org.json.JSONObject(FirefoxCore.api("/api/signin", body)) }) { foxStep(it, "") }
+    }
+
+    /** Follows one sign-in until it is done, asking for whatever Mozilla wants next. */
+    private fun foxStep(view: org.json.JSONObject, asked: String) {
+        if (isDestroyed) return
+        val step = view.optString("step")
+        val id = view.optString("id")
+        val message = view.optString("error").ifEmpty { view.optString("message") }
+        fun poll(last: String) = root.postDelayed({
+            background({ org.json.JSONObject(FirefoxCore.api("/api/signin/$id")) }) { foxStep(it, last) }
+        }, 1500)
+        when {
+            step == "done" -> Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            step == "failed" || step == "cancelled" || step == "need_captcha" ->
+                AlertDialog.Builder(this).setMessage(message).setPositiveButton("OK", null).show()
+            step == "need_email_link" -> { if (asked != step) Toast.makeText(this, message, Toast.LENGTH_LONG).show(); poll(step) }
+            step.startsWith("need_") && asked != step + message -> ask(message, listOf("" to
+                if (step == "need_password") secret else InputType.TYPE_CLASS_TEXT)) { v ->
+                background({ FirefoxCore.api("/api/signin/$id", org.json.JSONObject().put("value", v[0]).toString()) }) { poll(step + message) }
+            }
+            else -> poll(asked)
+        }
+    }
+
+    private fun foxList() = background({
+        FirefoxCore.start(this)
+        val a = org.json.JSONObject(FirefoxCore.api("/api/locations")).getJSONArray("locations")
+        (0 until a.length()).map { a.getJSONObject(it) }
+    }) { list ->
+        if (list.isEmpty()) foxSignIn()
+        else AlertDialog.Builder(this).setTitle(tr("Servers"))
+            .setItems(list.map { flag(it.getString("code")) + "  " + it.getString("name") }.toTypedArray()) { _, i ->
+                background({ FirefoxCore.api("/api/location", org.json.JSONObject().put("country", list[i].getString("code")).toString()) }) {}
+            }.show()
+    }
+
     private fun openPanel(view: String) = startActivity(Intent(this, PanelActivity::class.java).putExtra("view", view))
 
     private fun chooseFoxServer() {
+        if (tv) { foxList(); return }
         Toast.makeText(this, tr("Loading servers…"), Toast.LENGTH_SHORT).show()
         background({
             FirefoxCore.start(this)
@@ -400,7 +461,7 @@ class MainActivity : Activity() {
         choice("IP", "warp_ip", listOf("", "v4", "v6"), listOf(tr("Auto"), "IPv4", "IPv6"))
         text("MTU", "warp_mtu", "1280")
         section("Firefox")
-        item(tr("Firefox account and servers"), "›") { startActivity(Intent(this, PanelActivity::class.java)) }
+        item(tr("Firefox account and servers"), "›") { if (tv) foxSignIn() else startActivity(Intent(this, PanelActivity::class.java)) }
         section("Opera")
         choice(tr("Region"), "opera_country", listOf("EU", "AS", "AM"), listOf("Europe", "Asia", "Americas"))
         section("Tor")
@@ -439,7 +500,7 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: Editable?) {}
         })
         root.addView(search, params(4))
-        val wheel = Wheel(this, surface, muted, ink).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; adapter = this@MainActivity.adapter }
+        val wheel = Wheel(this, surface, muted, ink).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR; selector = focusRing(); setDrawSelectorOnTop(true); adapter = this@MainActivity.adapter }
         wheel.setOnItemClickListener { _, _, i, _ ->
             val (name, list) = rows[i - wheel.headerViewsCount]
             if (openCountry == null && query.isEmpty() && !name.startsWith("★")) { openCountry = name; refresh(); wheel.setSelection(0) }
@@ -493,6 +554,7 @@ class MainActivity : Activity() {
     }
 
     private fun renderStatus(s: String) {
+        if ("Firefox account first" in s) Toast.makeText(this, tr("Sign in to your Firefox account first."), Toast.LENGTH_LONG).show()
         val on = s == "Connected"
         val busy = s == "Connecting…"
         statusText?.text = if (on) tr("Protected") else if (s == "Disconnected") tr("Not Connected") else s

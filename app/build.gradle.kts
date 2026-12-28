@@ -6,7 +6,7 @@ android {
     packaging { jniLibs { useLegacyPackaging = true } }
     namespace = "app.flickvpn"
     compileSdk = 35
-    defaultConfig { applicationId = "app.flickvpn"; minSdk = 26; targetSdk = 35; versionCode = 3; versionName = "1.1" }
+    defaultConfig { applicationId = "app.flickvpn"; minSdk = 26; targetSdk = 35; versionCode = 4; versionName = "1.2" }
     signingConfigs {
         create("release") {
             System.getenv("KEYSTORE_PATH")?.let { storeFile = file(it) }
