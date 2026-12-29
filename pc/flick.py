@@ -1,5 +1,5 @@
 """Flick VPN for Windows: a local web interface that drives sing-box and Aether."""
-import base64, json, os, secrets, socket, subprocess, sys, threading, time
+import base64, ctypes, json, os, secrets, socket, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -221,6 +221,8 @@ def main():
     url = "http://127.0.0.1:%d/#%s" % (web.server_port, TOKEN)
     try:
         import webview  # its own window, drawn by the WebView2 runtime that ships with Windows
+        ctypes.windll.kernel32.SetDllDirectoryW(None)
+        os.environ["PATH"] = os.pathsep.join(p for p in os.environ["PATH"].split(os.pathsep) if not p.startswith(ROOT))
         webview.create_window("Flick VPN", url, width=1100, height=720, min_size=(420, 640), background_color="#161616")
         webview.start()
     finally:
