@@ -146,12 +146,51 @@ def core(proxy):
     if p.poll() is not None: raise RuntimeError(tail("core.log"))
     return online()
 
+def warp_plus():
+    """Aether MASQUE as X-VPN runs it: HTTP/3 first, then HTTP/2, with its own identity file."""
+    for h2 in ("0", "1"):
+        env = dict(os.environ, NO_COLOR="1", AETHER_PROTOCOL="masque", AETHER_MASQUE_HTTP2=h2, AETHER_IP="4",
+                   AETHER_SCAN="balanced", AETHER_QUICK_RECONNECT="1", AETHER_SOCKS="127.0.0.1:1822",
+                   AETHER_CONFIG=os.path.join(DATA, "warpplus.toml"))
+        p = spawn([binary("aether.exe"), "--masque", "--bind", "127.0.0.1:1822"] + (["--h2"] if h2 == "1" else []),
+                  "warpplus.log", env=env)
+        try:
+            extra.wait(p, lambda: "socks5 server listening" in open(os.path.join(DATA, "warpplus.log"), errors="replace").read(), 90, "WARP Plus")
+            if core({"type": "socks", "tag": "proxy", "server": "127.0.0.1", "server_port": 1822}):
+                return
+        except RuntimeError:
+            pass
+        stop()
+        state["status"] = "busy"
+    raise RuntimeError("WARP Plus could not connect. " + tail("warpplus.log"))
+
+def auto():
+    """Tries the protocols that need no account, one after another."""
+    for kind in ("warp", "warpplus", "opera"):
+        state["message"] = "Auto: " + kind
+        _connect(kind, 0, "")
+        if state["status"] == "on": return
+        state["status"] = "busy"
+    raise RuntimeError("Auto: no protocol connected.")
+
 def connect(kind, index, option=""):
     with lock:
+        if kind != "auto": return _connect(kind, index, option)
         stop()
         state["status"] = "busy"
         try:
-            if kind == "warp":
+            auto()
+        except Exception as e:
+            stop()
+            state["message"] = str(e)
+
+def _connect(kind, index, option):
+        stop()
+        state["status"] = "busy"
+        try:
+            if kind == "warpplus":
+                warp_plus()
+            elif kind == "warp":
                 env = dict(os.environ, NO_COLOR="1", AETHER_SCAN="turbo", AETHER_QUICK_RECONNECT="1",
                            AETHER_MASQUE_SNI="openai.com", AETHER_PEER="162.159.198.2:443",
                            AETHER_MASQUE_MTU="1280")
@@ -246,6 +285,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({})
             except Exception as e:
                 return self.reply({"error": str(e)})
+        if self.path == "/custom":
+            try:
+                found = parse(data["link"].strip())
+                if not found: raise ValueError("This link type is not supported.")
+                servers[:] = [found]
+                return self.reply({"servers": [{"name": found["name"], "ping": 0}]})
+            except Exception as e:
+                return self.reply({"servers": [], "error": str(e)})
         if self.path == "/fetch":
             try: return self.reply({"servers": fetch(data.get("url"))})
             except Exception as e: return self.reply({"servers": [], "error": str(e)})
