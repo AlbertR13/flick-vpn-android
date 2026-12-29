@@ -10,6 +10,23 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: firefox-core/go.mod, cache-dependency-path: firefox-core/go.sum }
+      - name: Firefox, Opera and Tor
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p pc/bin
+          (cd firefox-core && GOWORK=off CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -H=windowsgui" -o ../pc/bin/flickfox.exe ./cmd/arman-vpn-core)
+          GOBIN="$PWD/pc/bin" CGO_ENABLED=0 go install -trimpath -ldflags="-s -w" github.com/Snawoot/opera-proxy@v1.15.0
+          v=16.0.4; f=tor-expert-bundle-windows-x86_64-$v.tar.gz
+          for base in https://dist.torproject.org/torbrowser/$v https://archive.torproject.org/tor-package-archive/torbrowser/$v; do
+            curl -fsSL -o $f $base/$f && curl -fsSL -o sums.txt $base/sha256sums-signed-build.txt && break
+          done
+          grep " $f" sums.txt | tr -d '\r' | sha256sum -c -
+          mkdir tb && tar -xzf $f -C tb
+          cp tb/tor/*.exe tb/tor/pluggable_transports/lyrebird.exe tb/tor/pluggable_transports/pt_config.json pc/bin/
+          find tb/tor -maxdepth 1 -name "*.dll" -exec cp {} pc/bin/ \;
       - name: Engines
         shell: bash
         run: |

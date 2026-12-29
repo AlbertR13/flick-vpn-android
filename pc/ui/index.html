@@ -21,34 +21,58 @@ dialog button,dialog input{width:100%;margin-top:8px;border-radius:18px}#list bu
 <header><span>Flick VPN</span><button class="icon" id="gear" aria-label="Settings">⚙</button></header>
 <main>
 <section><div id="ring"><canvas id="arcs" width="260" height="260"></canvas><button id="power" aria-label="Connect"><img src="connect.png" alt=""></button></div><h1 id="title"></h1><p id="sub"></p></section>
-<section><nav><button data-k="v2ray" title="V2Ray"><img src="p_v2ray.png" alt="V2Ray" style="filter:brightness(0)"></button><button data-k="warp" title="WARP"><img src="p_warp.png" alt="WARP"></button></nav><button id="pill"></button></section>
+<section><nav><button data-k="windscribe" title="Windscribe"><img src="p_windscribe.png" alt="Windscribe"></button><button data-k="firefox" title="Firefox"><img src="p_firefox.png" alt="Firefox"></button><button data-k="opera" title="Opera"><img src="p_opera.png" alt="Opera"></button><button data-k="tor" title="Tor"><img src="p_tor.png" alt="Tor"></button><button data-k="v2ray" title="V2Ray"><img src="p_v2ray.png" alt="V2Ray" style="filter:brightness(0)"></button><button data-k="warp" title="WARP"><img src="p_warp.png" alt="WARP"></button></nav><button id="pill"></button></section>
 </main>
 <dialog id="servers"><button id="refresh"></button><p id="note"></p><div id="list"></div><button class="close">✕</button></dialog>
-<dialog id="settings"><button id="lang"></button><button id="theme"></button><input id="url" dir="ltr"><button class="close">✕</button></dialog>
+<dialog id="login"><input id="user" placeholder="Windscribe username"><input id="pass" type="password" placeholder="Password"><input id="code" placeholder="2FA (optional)"><button id="signin">OK</button><canvas id="cap" style="display:none;touch-action:none;margin-top:8px"></canvas><p id="err"></p><button class="close">✕</button></dialog>
+<dialog id="settings"><button id="lang"></button><button id="theme"></button><button id="logout">Windscribe ⎋</button><input id="url" dir="ltr"><button class="close">✕</button></dialog>
 <script>
 const T={en:{off:"Not Connected",on:"Protected",busy:"Connecting…",pick:"Choose server",get:"Get and test servers",testing:"Testing servers…",none:"No server answered.",warp:"Cloudflare WARP, no account needed.",v2:"V2Ray",url:"Subscription link (optional)",theme:"Light / dark",risk:"Public servers can see your traffic. Avoid them for banking."},
 fa:{off:"متصل نیست",on:"محافظت‌شده",busy:"در حال اتصال…",pick:"انتخاب سرور",get:"دریافت و تست سرورها",testing:"در حال تست سرورها…",none:"هیچ سروری پاسخ نداد.",warp:"Cloudflare WARP، بدون حساب.",v2:"V2Ray",url:"لینک اشتراک (اختیاری)",theme:"تم روشن / تیره",risk:"سرورهای عمومی می‌توانند ترافیک شما را ببینند. برای بانک استفاده نکنید."}};
 const $=s=>document.querySelector(s),token=location.hash.slice(1),load=(k,d)=>{try{return localStorage[k]||d}catch{return d}},save=(k,v)=>{try{localStorage[k]=v}catch{}};
-let lang=load("lang","fa"),kind=load("kind","v2ray"),index=-1,list=[],state={status:"off",message:"",index:-1};
+let lang=load("lang","fa"),kind=load("kind","windscribe"),index=-1,list=[],state={status:"off",message:"",index:-1};
 const post=(p,b={})=>fetch(p,{method:"POST",headers:{"X-Token":token},body:JSON.stringify(b)}).then(r=>r.json());
 function draw(){
  const t=T[lang],s=state.status;document.body.dir=lang=="fa"?"rtl":"ltr";
  if(s=="on"&&kind=="v2ray"&&state.index>=0)index=state.index;
- $("#title").textContent=t[s];$("#sub").textContent=state.message||(kind=="warp"?t.warp:t.v2);
- $("#pill").style.visibility=kind=="v2ray"?"visible":"hidden";$("#pill").textContent="▶  "+(list[index]?list[index].ping+" ms · "+list[index].name:t.pick);
+ $("#title").textContent=t[s];$("#sub").textContent=state.message||(kind=="warp"?t.warp:kind=="v2ray"?t.v2:"");
+ $("#pill").style.visibility=kind=="warp"?"hidden":"visible";
+ $("#pill").textContent="▶  "+(kind=="v2ray"?(list[index]?list[index].ping+" ms · "+list[index].name:t.pick):kind=="windscribe"?(wsList[wsIndex]?wsList[wsIndex].name+"  ("+usage+")":t.pick):kind=="opera"?load("region","EU"):kind=="tor"?load("bridge","snowflake"):"Firefox · "+t.pick);
  $("#refresh").textContent=t.get;$("#lang").textContent=lang=="fa"?"English":"فارسی";$("#theme").textContent=t.theme;$("#url").placeholder=t.url;
  document.querySelectorAll("nav button").forEach(b=>b.className=b.dataset.k==kind?"sel":"");
- $("#wash").style.background=kind=="warp"?"#f48120":"#fff";$("#wash").style.opacity=s=="on"?.11:0;
+ $("#wash").style.background=({windscribe:"#2f6bff",warp:"#f48120",opera:"#ff1b2d",firefox:"linear-gradient(135deg,#ff7a18,#7b2ff7)",tor:"#8a4fbf",v2ray:"#fff"})[kind];$("#wash").style.opacity=s=="on"?.11:0;
 }
-const start=()=>post("/connect",{kind,index});
+const start=()=>post("/connect",{kind,index:kind=="windscribe"?wsIndex:index,option:kind=="opera"?load("region","EU"):load("bridge","snowflake")});
+let wsList=[],wsIndex=-1,usage="",trail={x:[],y:[]};
+const cycle=(k,d,v)=>{save(k,v[(v.indexOf(load(k,d))+1)%v.length]);post("/disconnect");draw()};
+async function wsOpen(){
+ const r=await post("/ws/servers");if(r.login||r.error){$("#err").textContent=r.error||"";if(!$("#login").open)$("#login").showModal();return}
+ wsList=r.servers;usage=r.usage;$("#note").textContent="";$("#list").textContent="";$("#refresh").style.display="none";
+ wsList.forEach((s,i)=>{const b=document.createElement("button");b.textContent=s.name;b.onclick=async()=>{await post("/disconnect");wsIndex=i;$("#servers").close();draw();start()};$("#list").append(b)});
+ $("#servers").showModal();draw()}
+function done(r){if(r.error){$("#err").textContent=r.error;return}if(r.captcha)return captcha(r.captcha);$("#login").close();$("#pass").value="";$("#cap").style.display="none";wsOpen()}
+$("#signin").onclick=async()=>{$("#err").textContent="…";done(await post("/ws/login",{user:$("#user").value.trim(),password:$("#pass").value,code:$("#code").value.trim()}))};
+function captcha(c){
+ const cv=$("#cap"),g=cv.getContext("2d"),img=s=>{const i=new Image;i.src=s.startsWith("data:")?s:"data:image/png;base64,"+s;return i},bg=img(c.background),pc=img(c.slider),k=1.6;
+ let x0=0,grab=null;const paint=()=>{g.clearRect(0,0,cv.width,cv.height);g.drawImage(bg,0,0,cv.width,cv.height);g.drawImage(pc,x0,c.top*k,pc.width*k,pc.height*k)};
+ bg.onload=()=>{cv.width=221*k;cv.height=bg.height*221/bg.width*k;cv.style.display="block";paint()};pc.onload=paint;$("#err").textContent="⇆";
+ cv.onpointerdown=e=>{grab=e.offsetX-x0;trail={x:[],y:[]};cv.setPointerCapture(e.pointerId)};
+ cv.onpointermove=e=>{if(grab===null)return;x0=Math.max(0,Math.min(e.offsetX-grab,(221-pc.width)*k));trail.x.push(Math.round(x0));trail.y.push(Math.round(e.offsetY));if(trail.x.length>50){trail.x.shift();trail.y.shift()}paint()};
+ cv.onpointerup=async()=>{grab=null;done(await post("/ws/solve",{solution:Math.round(x0/k),trail}))}}
+$("#logout").onclick=async()=>{await post("/ws/logout");wsList=[];wsIndex=-1;$("#settings").close();draw()};
 async function getServers(){
  $("#note").textContent=T[lang].testing;$("#list").textContent="";await post("/disconnect");index=-1;
- const r=await post("/fetch",{url:load("url","")});list=r.servers;$("#note").textContent=list.length?T[lang].risk:r.error||T[lang].none;index=list.length?0:-1;
+ const r=await post("/fetch",{url:load("url","")});list=r.servers;$("#note").textContent=list.length?T[lang].risk:r.error||T[lang].none;index=list.length?0:-1;fill();draw()}
+function fill(){$("#list").textContent="";
  list.forEach((s,i)=>{const b=document.createElement("button"),n=document.createElement("span"),m=document.createElement("b");n.textContent=s.name;m.textContent=s.ping+" ms";b.append(n,m);
-  b.onclick=async()=>{await post("/disconnect");index=i;$("#servers").close();draw();start()};$("#list").append(b)});draw()}
+  b.onclick=async()=>{await post("/disconnect");index=i;$("#servers").close();draw();start()};$("#list").append(b)})}
 document.querySelectorAll("nav button").forEach(b=>b.onclick=async()=>{await post("/disconnect");kind=b.dataset.k;save("kind",kind);draw()});
-$("#pill").onclick=()=>{$("#servers").showModal();if(!list.length)getServers()};$("#refresh").onclick=getServers;
-$("#power").onclick=()=>{if(state.status!="off")return post("/disconnect");if(kind=="v2ray"&&index<0)return $("#pill").onclick();start()};
+$("#pill").onclick=async()=>{
+ if(kind=="opera")return cycle("region","EU",["EU","AS","AM"]);if(kind=="tor")return cycle("bridge","snowflake",["snowflake","obfs4","meek-azure","none"]);
+ if(kind=="firefox"){const r=await post("/panel");if(r.error)$("#sub").textContent=r.error;return}
+ if(kind=="windscribe")return wsOpen();
+ $("#refresh").style.display="";$("#servers").showModal();if(!list.length)getServers();else fill()};$("#refresh").onclick=getServers;
+$("#power").onclick=()=>{if(state.status!="off")return post("/disconnect");if(kind=="v2ray"&&index<0||kind=="windscribe"&&wsIndex<0)return $("#pill").onclick();start()};
 $("#gear").onclick=()=>$("#settings").showModal();document.querySelectorAll(".close").forEach(b=>b.onclick=()=>b.closest("dialog").close());
 $("#url").value=load("url","");$("#url").onchange=e=>{save("url",e.target.value.trim());list=[];index=-1;draw()};
 $("#lang").onclick=()=>{lang=lang=="fa"?"en":"fa";save("lang",lang);draw()};

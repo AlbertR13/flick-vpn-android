@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 from urllib.request import urlopen
+import extra
 
 ROOT = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FlickVPN")
@@ -12,6 +13,8 @@ TOKEN = secrets.token_urlsafe(24)
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 state = {"status": "off", "message": "", "index": -1}
 procs, servers, lock = [], [], threading.Lock()
+fox, ws = extra.Firefox(), None
+ENGINES = ["aether.exe", "opera-proxy.exe", "tor.exe", "lyrebird.exe", "flickfox.exe"]
 
 def unb64(s):
     s = s.strip().replace("-", "+").replace("_", "/")
@@ -93,9 +96,9 @@ def config(proxy):
                             {"type": "local", "tag": "local"}], "final": "remote"},
         "inbounds": [{"type": "tun", "tag": "tun", "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
                       "auto_route": True, "strict_route": True, "stack": "mixed"}],
-        "outbounds": [proxy, {"type": "direct", "tag": "direct"}],
+        "outbounds": (proxy if isinstance(proxy, list) else [proxy]) + [{"type": "direct", "tag": "direct"}],
         "route": {"auto_detect_interface": True, "default_domain_resolver": "local", "final": "proxy",
-                  "rules": [{"process_name": ["aether.exe"], "outbound": "direct"}, {"action": "sniff"},
+                  "rules": [{"process_name": ENGINES, "outbound": "direct"}, {"action": "sniff"},
                             {"protocol": "dns", "action": "hijack-dns"},
                             {"ip_is_private": True, "outbound": "direct"}]},
     }
@@ -105,10 +108,10 @@ def binary(name):
     if not os.path.exists(path): raise RuntimeError(name + " is missing from this build")
     return path
 
-def spawn(args, log, **extra):
+def spawn(args, log, **kw):
     with open(os.path.join(DATA, log), "wb") as f:
         p = subprocess.Popen(args, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                             creationflags=HIDDEN, cwd=DATA, **extra)
+                             creationflags=HIDDEN, cwd=os.path.join(ROOT, "bin"), **kw)
     procs.append(p)
     return p
 
@@ -122,6 +125,8 @@ def stop():
         p = procs.pop()
         p.kill()
         p.wait()
+    try: fox.power(False)
+    except Exception: pass
 
 def online():
     """True only if a real page loads through the tunnel."""
@@ -141,7 +146,7 @@ def core(proxy):
     if p.poll() is not None: raise RuntimeError(tail("core.log"))
     return online()
 
-def connect(kind, index):
+def connect(kind, index, option=""):
     with lock:
         stop()
         state["status"] = "busy"
@@ -157,6 +162,27 @@ def connect(kind, index):
                     time.sleep(.5)
                 proxy = {"type": "socks", "tag": "proxy", "server": "127.0.0.1", "server_port": 1819}
                 if not core(proxy): raise RuntimeError("WARP connected, but no traffic passed.")
+            elif kind == "windscribe":
+                if not core(ws.outbounds(index)): raise RuntimeError("Windscribe connected, but no traffic passed.")
+            elif kind in ("firefox", "opera", "tor"):
+                if kind == "firefox":
+                    fox.start(binary, DATA)
+                    fox.power(True)
+                    port = 10810
+                elif kind == "opera":
+                    port = 1820
+                    p = spawn([binary("opera-proxy.exe"), "-bind-address", "127.0.0.1:1820", "-socks-mode",
+                               "-country", option or "EU"], "opera.log")
+                    extra.wait(p, lambda: extra.listening(port), 45, "Opera")
+                else:
+                    port = 1821
+                    state["message"] = "Tor: this can take a few minutes"
+                    p = spawn([binary("tor.exe"), "-f", extra.torrc(binary, DATA, option or "snowflake")], "tor.log",
+                              env=dict(os.environ, PATH=os.path.join(ROOT, "bin") + os.pathsep + os.environ["PATH"]))
+                    extra.wait(p, lambda: "Bootstrapped 100%" in open(os.path.join(DATA, "tor.log"), errors="replace").read(), 240, "Tor")
+                    state["message"] = ""
+                if not core({"type": "socks", "tag": "proxy", "server": "127.0.0.1", "server_port": port}):
+                    raise RuntimeError("Connected, but no traffic passed.")
             else:
                 # A public server that answers a ping may still be dead: try the next ones.
                 for i in range(index, min(index + 8, len(servers))):
@@ -196,7 +222,8 @@ class Handler(BaseHTTPRequestHandler):
                 state["message"] = "The connection engine stopped."
             return self.reply(state)
         types = {"index.html": "text/html; charset=utf-8", "connect.png": "image/png",
-                 "p_warp.png": "image/png", "p_v2ray.png": "image/png", "art.png": "image/png"}
+                 "p_warp.png": "image/png", "p_v2ray.png": "image/png", "art.png": "image/png",
+                 **{"p_%s.png" % n: "image/png" for n in ("windscribe", "firefox", "opera", "tor")}}
         if name not in types: return self.send_error(404)
         with open(os.path.join(ROOT, "ui", name), "rb") as f:
             self.reply(f.read(), types[name])
@@ -205,17 +232,33 @@ class Handler(BaseHTTPRequestHandler):
         # Only the page this program opened knows the token.
         if not self.local() or self.headers.get("X-Token") != TOKEN: return self.send_error(403)
         data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if self.path.startswith(("/ws/", "/panel")):
+            try:
+                if self.path == "/ws/login": return self.reply(ws.login(data["user"], data["password"], data.get("code")))
+                if self.path == "/ws/solve": return self.reply(ws.finish(data["solution"], data["trail"]))
+                if self.path == "/ws/servers": return self.reply(ws.servers())
+                if self.path == "/ws/logout":
+                    stop(); ws.logout()
+                else:
+                    import webview
+                    fox.start(binary, DATA)
+                    webview.create_window("Firefox VPN", "http://127.0.0.1:10820/app/", width=1000, height=700)
+                return self.reply({})
+            except Exception as e:
+                return self.reply({"error": str(e)})
         if self.path == "/fetch":
             try: return self.reply({"servers": fetch(data.get("url"))})
             except Exception as e: return self.reply({"servers": [], "error": str(e)})
         if self.path == "/connect":
-            threading.Thread(target=connect, args=(data["kind"], data.get("index", 0)), daemon=True).start()
+            threading.Thread(target=connect, args=(data["kind"], data.get("index", 0), data.get("option", "")), daemon=True).start()
         elif self.path == "/disconnect":
             stop()
         self.reply({})
 
 def main():
+    global ws
     os.makedirs(DATA, exist_ok=True)
+    ws = extra.Windscribe(DATA)
     web = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=web.serve_forever, daemon=True).start()
     url = "http://127.0.0.1:%d/#%s" % (web.server_port, TOKEN)
