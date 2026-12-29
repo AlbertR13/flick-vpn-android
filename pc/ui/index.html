@@ -36,7 +36,7 @@ nav img{width:28px;height:28px;object-fit:contain}nav .sel{background:var(--card
 </main>
 <dialog id="servers"><button id="refresh"></button><p id="note"></p><div id="list"></div><button class="close">✕</button></dialog>
 <dialog id="login"><input id="user" placeholder="Windscribe username"><input id="pass" type="password" placeholder="Password"><input id="code" placeholder="2FA (optional)"><button id="signin">OK</button><canvas id="cap" style="display:none;touch-action:none;margin-top:8px"></canvas><p id="err"></p><button class="close">✕</button></dialog>
-<dialog id="settings"><button id="lang"></button><button id="theme"></button><button id="logout">Windscribe ⎋</button><input id="url" dir="ltr"><button class="close">✕</button></dialog>
+<dialog id="settings"><button id="lang"></button><button id="theme"></button><button id="tun"></button><button id="logout">Windscribe ⎋</button><input id="url" dir="ltr"><button class="close">✕</button></dialog>
 <script>
 const T={en:{off:"Not Connected",on:"Protected",busy:"Connecting…",pick:"Choose server",get:"Get and test servers",testing:"Testing servers…",none:"No server answered.",warp:"Cloudflare WARP, no account needed.",v2:"V2Ray",url:"Subscription link (optional)",theme:"Light / dark",risk:"Public servers can see your traffic. Avoid them for banking."},
 fa:{off:"متصل نیست",on:"محافظت‌شده",busy:"در حال اتصال…",pick:"انتخاب سرور",get:"دریافت و تست سرورها",testing:"در حال تست سرورها…",none:"هیچ سروری پاسخ نداد.",warp:"Cloudflare WARP، بدون حساب.",v2:"V2Ray",url:"لینک اشتراک (اختیاری)",theme:"تم روشن / تیره",risk:"سرورهای عمومی می‌توانند ترافیک شما را ببینند. برای بانک استفاده نکنید."}};
@@ -49,11 +49,12 @@ function draw(){
  $("#title").textContent=t[s];$("#sub").textContent=state.message||(kind=="warp"?t.warp:kind=="v2ray"?t.v2:kind=="warpplus"?"Aether MASQUE":"");
  $("#pill").style.visibility=["warp","warpplus","auto"].includes(kind)?"hidden":"visible";
  $("#pill").textContent="▶  "+(kind=="v2ray"?(list[index]?list[index].ping+" ms · "+list[index].name:t.pick):kind=="windscribe"?(wsList[wsIndex]?wsList[wsIndex].name+"  ("+usage+")":t.pick):kind=="opera"?load("region","EU"):kind=="tor"?load("bridge","snowflake"):kind=="custom"?(list[index]&&custom?list[index].name:"+ link"):"Firefox · "+t.pick);
- $("#refresh").textContent=t.get;$("#lang").textContent=lang=="fa"?"English":"فارسی";$("#theme").textContent=t.theme;$("#url").placeholder=t.url;
+ $("#refresh").textContent=t.get;$("#lang").textContent=lang=="fa"?"English":"فارسی";$("#theme").textContent=t.theme;$("#tun").textContent=(load("tun","")=="1"?"☑ ":"☐ ")+"TUN (full device)";
+ if(s=="on"&&state.ip!==undefined)$("#sub").textContent="IP "+(state.ip||"?")+"  ·  "+state.ping+" ms";$("#url").placeholder=t.url;
  document.querySelectorAll("nav button").forEach(b=>b.className=b.dataset.k==kind?"sel":"");
  $("#wash").style.background=({auto:"#4ccf98",windscribe:"#2f6bff",warpplus:"#ffb020",custom:"#fff",warp:"#f48120",opera:"#ff1b2d",firefox:"linear-gradient(135deg,#ff7a18,#7b2ff7)",tor:"#8a4fbf",v2ray:"#fff"})[kind];$("#wash").style.opacity=s=="on"?.11:0;
 }
-const start=()=>post("/connect",{kind:kind=="custom"?"v2ray":kind,index:kind=="windscribe"?wsIndex:index,option:kind=="opera"?load("region","EU"):load("bridge","snowflake")});
+const start=()=>post("/connect",{tun:load("tun","")=="1",kind:kind=="custom"?"v2ray":kind,index:kind=="windscribe"?wsIndex:index,option:kind=="opera"?load("region","EU"):load("bridge","snowflake")});
 let custom=false,wsList=[],wsIndex=-1,usage="",trail={x:[],y:[]};
 const cycle=(k,d,v)=>{save(k,v[(v.indexOf(load(k,d))+1)%v.length]);post("/disconnect");draw()};
 async function wsOpen(){
@@ -89,6 +90,7 @@ $("#power").onclick=()=>{if(state.status!="off")return post("/disconnect");if(ki
 $("#gear").onclick=()=>$("#settings").showModal();document.querySelectorAll(".close").forEach(b=>b.onclick=()=>b.closest("dialog").close());
 $("#url").value=load("url","");$("#url").onchange=e=>{save("url",e.target.value.trim());list=[];index=-1;draw()};
 $("#lang").onclick=()=>{lang=lang=="fa"?"en":"fa";save("lang",lang);draw()};
+$("#tun").onclick=()=>{save("tun",load("tun","")=="1"?"":"1");post("/disconnect");draw()};
 $("#theme").onclick=()=>save("theme",document.body.classList.toggle("light")?"light":"dark");
 if(load("theme","dark")=="light")document.body.classList.add("light");
 setInterval(async()=>{try{state=await(await fetch("/state")).json()}catch{}draw()},800);draw();

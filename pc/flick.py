@@ -4,7 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 from urllib.request import urlopen
-import extra
+import extra, sysproxy
+from urllib.request import ProxyHandler, build_opener
 
 ROOT = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "FlickVPN")
@@ -90,7 +91,7 @@ def fetch(url):
     return [{"name": s["name"], "ping": s["ping"]} for s in servers]
 
 def config(proxy):
-    return {
+    c = {
         "log": {"level": "warn"},
         "dns": {"servers": [{"type": "https", "tag": "remote", "server": "1.1.1.1", "detour": "proxy"},
                             {"type": "local", "tag": "local"}], "final": "remote"},
@@ -102,6 +103,11 @@ def config(proxy):
                             {"protocol": "dns", "action": "hijack-dns"},
                             {"ip_is_private": True, "outbound": "direct"}]},
     }
+    if not TUN[0]:
+        host, port = sysproxy.OURS.split(":")
+        c["inbounds"] = [{"type": "mixed", "tag": "in", "listen": host, "listen_port": int(port)}]
+        c["route"]["rules"] = [{"action": "sniff"}, {"ip_is_private": True, "outbound": "direct"}]
+    return c
 
 def binary(name):
     path = os.path.join(ROOT, "bin", name)
@@ -120,7 +126,8 @@ def tail(log):
         return f.read()[-300:].decode("utf-8", "replace")
 
 def stop():
-    state.update(status="off", message="")
+    state.update(status="off", message="", ip="", ping=0)
+    sysproxy.restore(DATA)
     while procs:
         p = procs.pop()
         p.kill()
@@ -128,11 +135,23 @@ def stop():
     try: fox.power(False)
     except Exception: pass
 
+TUN = [False]  # full-device mode; off means the Windows system proxy
+
 def online():
-    """True only if a real page loads through the tunnel."""
-    for _ in range(2):
+    """True only if a real page loads through the tunnel; also measures ping and finds the exit IP."""
+    web = build_opener(ProxyHandler({} if TUN[0] else {"http": sysproxy.OURS, "https": sysproxy.OURS}))
+    for _ in range(3):
         try:
-            return urlopen("https://www.gstatic.com/generate_204", timeout=7).status == 204
+            start = time.monotonic()
+            if web.open("https://www.gstatic.com/generate_204", timeout=12).status != 204: continue
+            state["ping"] = int((time.monotonic() - start) * 1000)
+            try:
+                d = json.loads(web.open("https://ipwho.is/", timeout=8).read())
+                state["ip"] = "%s  %s" % (d.get("ip", ""), d.get("country_code", ""))
+            except Exception:
+                state["ip"] = ""
+            if not TUN[0]: sysproxy.enable(DATA)
+            return True
         except Exception:
             time.sleep(1)
     return False
@@ -150,7 +169,7 @@ def warp_plus():
     """Aether MASQUE as X-VPN runs it: HTTP/3 first, then HTTP/2, with its own identity file."""
     for h2 in ("0", "1"):
         env = dict(os.environ, NO_COLOR="1", AETHER_PROTOCOL="masque", AETHER_MASQUE_HTTP2=h2, AETHER_IP="4",
-                   AETHER_SCAN="balanced", AETHER_QUICK_RECONNECT="1", AETHER_SOCKS="127.0.0.1:1822",
+                   AETHER_SCAN="balanced", AETHER_LOG_LEVEL="info", AETHER_QUICK_RECONNECT="1", AETHER_SOCKS="127.0.0.1:1822",
                    AETHER_CONFIG=os.path.join(DATA, "warpplus.toml"))
         p = spawn([binary("aether.exe"), "--masque", "--bind", "127.0.0.1:1822"] + (["--h2"] if h2 == "1" else []),
                   "warpplus.log", env=env)
@@ -297,6 +316,7 @@ class Handler(BaseHTTPRequestHandler):
             try: return self.reply({"servers": fetch(data.get("url"))})
             except Exception as e: return self.reply({"servers": [], "error": str(e)})
         if self.path == "/connect":
+            TUN[0] = bool(data.get("tun"))
             threading.Thread(target=connect, args=(data["kind"], data.get("index", 0), data.get("option", "")), daemon=True).start()
         elif self.path == "/disconnect":
             stop()
@@ -306,6 +326,7 @@ def main():
     global ws
     os.makedirs(DATA, exist_ok=True)
     ws = extra.Windscribe(DATA)
+    sysproxy.restore(DATA)
     web = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=web.serve_forever, daemon=True).start()
     url = "http://127.0.0.1:%d/#%s" % (web.server_port, TOKEN)

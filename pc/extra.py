@@ -132,7 +132,9 @@ class Firefox:
 def torrc(binary, data, bridge):
     home = os.path.join(data, "tor")
     os.makedirs(home, exist_ok=True)
-    lines = ["SocksPort 127.0.0.1:1821", 'DataDirectory "%s"' % home.replace("\\", "/"), "Log notice stdout"]
+    lines = ["SocksPort 127.0.0.1:1821", 'DataDirectory "%s"' % home.replace("\\", "/"), "Log notice stdout", "ClientOnly 1",
+             "AvoidDiskWrites 1", "ConnectionPadding 0", "CircuitPadding 0",
+             "MaxClientCircuitsPending 128", "PathsNeededToBuildCircuits 0.25"]
     if bridge != "none":
         with open(binary("pt_config.json"), encoding="utf-8") as f: bridges = json.load(f)["bridges"][bridge]
         # A relative path, found next to tor.exe, so spaces in folder names don't matter.
